@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ronny Browser</string>
+    <string name="app_byline">by Ronny Apps</string>
+    <string name="player_title">Ronny Player</string>
+    <string name="notification_channel_downloads">Downloads</string>
+    <string name="notification_channel_downloads_desc">Active and completed media downloads</string>
+    <string name="notification_channel_playback">Background Audio</string>
+    <string name="notification_channel_playback_desc">Background audio playback controls</string>
+</resources>

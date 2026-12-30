@@ -1,0 +1,1023 @@
+package com.ronnyapps.ronnybrowser.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.ronnyapps.ronnybrowser.RonnyBrowserApp
+import com.ronnyapps.ronnybrowser.core.FormatUtils
+import com.ronnyapps.ronnybrowser.data.local.DownloadEntity
+import com.ronnyapps.ronnybrowser.data.local.DownloadStatus
+import com.ronnyapps.ronnybrowser.data.local.VaultFolderEntity
+import com.ronnyapps.ronnybrowser.download.PublicDownloadItem
+import com.ronnyapps.ronnybrowser.player.PlayerActivity
+import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private enum class VaultSort(val label: String) {
+    NEWEST("Newest"),
+    NAME("Name"),
+    SIZE("Size")
+}
+
+private const val FOLDER_FILTER_ALL = -1L
+private const val FOLDER_FILTER_UNFILED = -2L
+private const val FOLDER_FILTER_PUBLIC = -99L
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun VaultDownloadsScreen(
+    showPublicDownloadsInMenus: Boolean,
+    initialTabQueue: Boolean = false,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as RonnyBrowserApp
+    val ext = LocalRonnyColors.current
+    val scope = rememberCoroutineScope()
+
+    val completed by app.downloadEngine.completedDownloads.collectAsState()
+    val queue by app.downloadEngine.queuedDownloads.collectAsState()
+    val folders by app.database.vaultFolderDao().observeAll().collectAsState(initial = emptyList())
+
+    var activeSectionQueue by remember { mutableStateOf(initialTabQueue) }
+    var selectedFolderFilter by remember { mutableStateOf(FOLDER_FILTER_ALL) }
+    var searchActive by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(VaultSort.NEWEST) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val multiSelectActive = selectedIds.isNotEmpty()
+
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var folderToRename by remember { mutableStateOf<VaultFolderEntity?>(null) }
+    var folderToDelete by remember { mutableStateOf<VaultFolderEntity?>(null) }
+    var itemToRename by remember { mutableStateOf<DownloadEntity?>(null) }
+    var moveSheetItems by remember { mutableStateOf<List<DownloadEntity>?>(null) }
+    var publicItems by remember { mutableStateOf<List<PublicDownloadItem>>(emptyList()) }
+    var vaultUsageBytes by remember { mutableStateOf(0L) }
+
+    // Safety guarantee: reset away from public filter immediately if user turns setting OFF
+    LaunchedEffect(showPublicDownloadsInMenus) {
+        if (!showPublicDownloadsInMenus && selectedFolderFilter == FOLDER_FILTER_PUBLIC) {
+            selectedFolderFilter = FOLDER_FILTER_ALL
+        }
+    }
+
+    LaunchedEffect(completed.size, selectedFolderFilter, showPublicDownloadsInMenus) {
+        vaultUsageBytes = app.vaultStorage.computeVaultUsageBytes()
+        if (showPublicDownloadsInMenus && selectedFolderFilter == FOLDER_FILTER_PUBLIC) {
+            publicItems = app.vaultStorage.listExportedPublicDownloads()
+        }
+    }
+
+    val filteredCompleted = remember(completed, selectedFolderFilter, searchQuery, sortMode) {
+        val byFolder = when (selectedFolderFilter) {
+            FOLDER_FILTER_ALL -> completed
+            FOLDER_FILTER_UNFILED -> completed.filter { it.folderId == null }
+            FOLDER_FILTER_PUBLIC -> emptyList()
+            else -> completed.filter { it.folderId == selectedFolderFilter }
+        }
+        val bySearch = if (searchQuery.isBlank()) byFolder else {
+            val q = searchQuery.lowercase()
+            byFolder.filter { it.title.lowercase().contains(q) || it.fileName.lowercase().contains(q) }
+        }
+        when (sortMode) {
+            VaultSort.NEWEST -> bySearch.sortedByDescending { it.createdAt }
+            VaultSort.NAME -> bySearch.sortedBy { it.title.lowercase() }
+            VaultSort.SIZE -> bySearch.sortedByDescending { it.totalBytes }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+    ) {
+        // Top App Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (multiSelectActive) {
+                IconButton(onClick = { selectedIds = emptySet() }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
+                }
+                Text(
+                    "${selectedIds.size} selected",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = {
+                    moveSheetItems = completed.filter { it.id in selectedIds }
+                }) {
+                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Move", tint = ext.accentPrimary)
+                }
+                IconButton(onClick = {
+                    val toExport = completed.filter { it.id in selectedIds }
+                    scope.launch {
+                        var exported = 0
+                        toExport.forEach { item ->
+                            val res = app.vaultStorage.exportToPublicDownloads(
+                                sourceFile = File(item.localPath),
+                                displayTitle = item.title,
+                                extension = item.extension,
+                                mimeType = item.mimeType
+                            )
+                            if (res.isSuccess) exported++
+                        }
+                        selectedIds = emptySet()
+                        Toast.makeText(context, "Exported $exported item(s) to Public Downloads", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Icon(Icons.Rounded.Upload, contentDescription = "Export")
+                }
+                IconButton(onClick = {
+                    app.downloadEngine.deleteVaultItems(selectedIds.toList())
+                    selectedIds = emptySet()
+                }) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Private Vault",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        "${completed.size} offline files • ${FormatUtils.formatBytes(vaultUsageBytes)} hidden",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { searchActive = !searchActive; if (!searchActive) searchQuery = "" }) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Search")
+                }
+                Box {
+                    IconButton(onClick = { sortMenuOpen = true }) {
+                        Icon(Icons.Rounded.Sort, contentDescription = "Sort")
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuOpen,
+                        onDismissRequest = { sortMenuOpen = false }
+                    ) {
+                        VaultSort.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        mode.label,
+                                        color = if (sortMode == mode) ext.accentPrimary else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (sortMode == mode) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = { sortMode = mode; sortMenuOpen = false }
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = { showCreateFolderDialog = true }) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New Folder")
+                }
+            }
+        }
+
+        // Optional Search Field
+        if (searchActive) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search Vault videos...") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
+
+        // Section Switcher: Vault | Downloads Queue
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(ext.surfacePill)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SectionChip(
+                label = "Vault (${completed.size})",
+                selected = !activeSectionQueue,
+                accent = ext.accentPrimary,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSectionQueue = false }
+            )
+            SectionChip(
+                label = "Downloads (${queue.size})",
+                selected = activeSectionQueue,
+                accent = ext.accentPrimary,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSectionQueue = true }
+            )
+        }
+
+        if (!activeSectionQueue) {
+            // Folder Chips Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedFolderFilter == FOLDER_FILTER_ALL,
+                    onClick = { selectedFolderFilter = FOLDER_FILTER_ALL },
+                    label = { Text("All (${completed.size})") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
+                        selectedLabelColor = ext.accentPrimary
+                    )
+                )
+                folders.forEach { folder ->
+                    val count = completed.count { it.folderId == folder.id }
+                    var folderMenuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        FilterChip(
+                            selected = selectedFolderFilter == folder.id,
+                            onClick = {
+                                if (selectedFolderFilter == folder.id) folderMenuOpen = true
+                                else selectedFolderFilter = folder.id
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("${folder.name} ($count)") }
+                        )
+                        DropdownMenu(
+                            expanded = folderMenuOpen,
+                            onDismissRequest = { folderMenuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Rename Folder") },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                onClick = { folderMenuOpen = false; folderToRename = folder }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Folder", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = { folderMenuOpen = false; folderToDelete = folder }
+                            )
+                        }
+                    }
+                }
+                val unfiledCount = completed.count { it.folderId == null }
+                FilterChip(
+                    selected = selectedFolderFilter == FOLDER_FILTER_UNFILED,
+                    onClick = { selectedFolderFilter = FOLDER_FILTER_UNFILED },
+                    label = { Text("Unfiled ($unfiledCount)") }
+                )
+
+                // MANDATORY SAFETY TOGGLE: Only show Public Phone Downloads when explicitly enabled in Settings!
+                if (showPublicDownloadsInMenus) {
+                    FilterChip(
+                        selected = selectedFolderFilter == FOLDER_FILTER_PUBLIC,
+                        onClick = { selectedFolderFilter = FOLDER_FILTER_PUBLIC },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Public, contentDescription = null, tint = Color(0xFFFB923C), modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text("Public Downloads (Device)", color = Color(0xFFFB923C)) }
+                    )
+                }
+            }
+
+            if (showPublicDownloadsInMenus && selectedFolderFilter == FOLDER_FILTER_PUBLIC) {
+                if (publicItems.isEmpty()) {
+                    EmptyStateBox(
+                        icon = Icons.Rounded.Public,
+                        title = "No Exported Public Files",
+                        subtitle = "Files you explicitly export from the Vault appear in Downloads/RonnyBrowser."
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(publicItems, key = { it.uriString }) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ext.surfaceElevated)
+                                    .border(1.dp, Color(0xFFFB923C).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        PlayerActivity.launch(
+                                            context = context,
+                                            url = item.uriString,
+                                            title = item.name,
+                                            isLocal = true
+                                        )
+                                    }
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Public, contentDescription = null, tint = Color(0xFFFB923C))
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "Public Device Storage • ${FormatUtils.formatBytes(item.sizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFFB923C)
+                                    )
+                                }
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = ext.accentPrimary)
+                            }
+                        }
+                    }
+                }
+            } else if (filteredCompleted.isEmpty()) {
+                EmptyStateBox(
+                    icon = Icons.Rounded.Lock,
+                    title = "Vault is Empty",
+                    subtitle = "Videos downloaded in Ronny Browser stay hidden here, invisible to Gallery and external apps."
+                )
+            } else {
+                BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                    val cols = when {
+                        maxWidth >= 900.dp -> 4
+                        maxWidth >= 600.dp -> 3
+                        else -> 2
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(cols),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                    ) {
+                        items(filteredCompleted, key = { it.id }) { item ->
+                            val isSelected = item.id in selectedIds
+                            VaultVideoCard(
+                                item = item,
+                                selected = isSelected,
+                                accent = ext.accentPrimary,
+                                onClick = {
+                                    if (multiSelectActive) {
+                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                    } else {
+                                        PlayerActivity.launch(
+                                            context = context,
+                                            url = item.localPath,
+                                            title = item.title,
+                                            isLocal = true,
+                                            isHls = false
+                                        )
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                },
+                                onRename = { itemToRename = item },
+                                onMove = { moveSheetItems = listOf(item) },
+                                onExportPublic = {
+                                    scope.launch {
+                                        val res = app.vaultStorage.exportToPublicDownloads(
+                                            sourceFile = File(item.localPath),
+                                            displayTitle = item.title,
+                                            extension = item.extension,
+                                            mimeType = item.mimeType
+                                        )
+                                        val msg = res.fold(
+                                            onSuccess = { "Exported to $it" },
+                                            onFailure = { "Export failed: ${it.message}" }
+                                        )
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                onDelete = {
+                                    app.downloadEngine.deleteVaultItems(listOf(item.id))
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Downloads Queue Section
+            if (queue.isEmpty()) {
+                EmptyStateBox(
+                    icon = Icons.Rounded.Videocam,
+                    title = "No Active Downloads",
+                    subtitle = "Tap the floating download pill while watching a video on any site."
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(queue, key = { it.id }) { item ->
+                        QueueDownloadRow(
+                            item = item,
+                            accent = ext.accentPrimary,
+                            onPause = { app.downloadEngine.pause(item.id) },
+                            onResume = { app.downloadEngine.resume(item.id) },
+                            onCancel = { app.downloadEngine.cancel(item.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Create Folder Dialog
+    if (showCreateFolderDialog) {
+        FolderNameDialog(
+            title = "New Vault Folder",
+            initialName = "",
+            onDismiss = { showCreateFolderDialog = false },
+            onConfirm = { name ->
+                scope.launch(Dispatchers.IO) {
+                    app.database.vaultFolderDao().insert(VaultFolderEntity(name = name))
+                }
+                showCreateFolderDialog = false
+            }
+        )
+    }
+
+    // Rename Folder Dialog
+    folderToRename?.let { folder ->
+        FolderNameDialog(
+            title = "Rename Folder",
+            initialName = folder.name,
+            onDismiss = { folderToRename = null },
+            onConfirm = { name ->
+                scope.launch(Dispatchers.IO) {
+                    app.database.vaultFolderDao().update(folder.copy(name = name))
+                }
+                folderToRename = null
+            }
+        )
+    }
+
+    // Delete Folder Confirm
+    folderToDelete?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { folderToDelete = null },
+            title = { Text("Delete \"${folder.name}\"?") },
+            text = { Text("Videos inside this folder will NOT be deleted — they'll move safely to Unfiled Vault.") },
+            dismissButton = { TextButton(onClick = { folderToDelete = null }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch(Dispatchers.IO) {
+                        app.database.downloadDao().unfileFolder(folder.id)
+                        app.database.vaultFolderDao().delete(folder)
+                        if (selectedFolderFilter == folder.id) selectedFolderFilter = FOLDER_FILTER_ALL
+                    }
+                    folderToDelete = null
+                }) { Text("Delete Folder", color = MaterialTheme.colorScheme.error) }
+            }
+        )
+    }
+
+    // Rename Video Dialog
+    itemToRename?.let { item ->
+        FolderNameDialog(
+            title = "Rename Media",
+            initialName = item.title,
+            onDismiss = { itemToRename = null },
+            onConfirm = { name ->
+                scope.launch(Dispatchers.IO) {
+                    app.database.downloadDao().renameTitle(item.id, name)
+                }
+                itemToRename = null
+            }
+        )
+    }
+
+    // Move to Folder Sheet (STRICTLY enforces showPublicDownloadsInMenus toggle!)
+    moveSheetItems?.let { itemsToMove ->
+        ModalBottomSheet(
+            onDismissRequest = { moveSheetItems = null },
+            containerColor = ext.surfaceElevated
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding()
+            ) {
+                Text(
+                    "Move ${itemsToMove.size} item(s) to...",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+                folders.forEach { folder ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                scope.launch(Dispatchers.IO) {
+                                    app.database.downloadDao().moveToFolder(itemsToMove.map { it.id }, folder.id)
+                                }
+                                selectedIds = emptySet()
+                                moveSheetItems = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Folder, null, tint = ext.accentPrimary)
+                        Text(folder.name, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            scope.launch(Dispatchers.IO) {
+                                app.database.downloadDao().moveToFolder(itemsToMove.map { it.id }, null)
+                            }
+                            selectedIds = emptySet()
+                            moveSheetItems = null
+                        }
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Unfiled Vault (Private)", style = MaterialTheme.typography.bodyLarge)
+                }
+
+                // Mandatory Safety Guard: Public Downloads MUST NOT appear when setting is OFF!
+                if (showPublicDownloadsInMenus) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFFB923C).copy(alpha = 0.14f))
+                            .border(1.dp, Color(0xFFFB923C).copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                scope.launch {
+                                    var movedCount = 0
+                                    itemsToMove.forEach { item ->
+                                        val res = app.vaultStorage.exportToPublicDownloads(
+                                            sourceFile = File(item.localPath),
+                                            displayTitle = item.title,
+                                            extension = item.extension,
+                                            mimeType = item.mimeType,
+                                            deleteSourceAfterExport = true
+                                        )
+                                        if (res.isSuccess) {
+                                            withContext(Dispatchers.IO) {
+                                                app.vaultStorage.deleteFileAndThumb("", item.thumbnailPath)
+                                                app.database.downloadDao().deleteById(item.id)
+                                            }
+                                            movedCount++
+                                        }
+                                    }
+                                    selectedIds = emptySet()
+                                    moveSheetItems = null
+                                    Toast.makeText(
+                                        context,
+                                        "Moved $movedCount item(s) to Public Downloads",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Public, null, tint = Color(0xFFFB923C))
+                        Column {
+                            Text(
+                                "Public Downloads (Device)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFB923C)
+                            )
+                            Text(
+                                "Visible to Gallery & external apps",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VaultVideoCard(
+    item: DownloadEntity,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onExportPublic: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val ext = LocalRonnyColors.current
+    var menuOpen by remember { mutableStateOf(false) }
+    val isAudio = item.mimeType.startsWith("audio/")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(ext.surfaceElevated)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) accent else ext.borderSubtle,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .background(Color(0xFF0B101D)),
+            contentAlignment = Alignment.Center
+        ) {
+            val thumb = item.thumbnailPath?.let { File(it) }
+            if (thumb != null && thumb.exists()) {
+                AsyncImage(
+                    model = thumb,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    if (isAudio) Icons.Rounded.Audiotrack else Icons.Rounded.Videocam,
+                    contentDescription = null,
+                    tint = accent.copy(alpha = 0.65f),
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
+            )
+            // Format badge
+            Text(
+                item.extension.uppercase(),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xB3000000))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+            if (selected) {
+                Icon(
+                    Icons.Rounded.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = accent,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC060B14))
+                )
+            }
+            if (item.durationMs > 0L) {
+                Text(
+                    FormatUtils.formatDuration(item.durationMs),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xB3000000))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    FormatUtils.formatBytes(item.totalBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "More", modifier = Modifier.size(18.dp))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Play") }, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) }, onClick = { menuOpen = false; onClick() })
+                    DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuOpen = false; onRename() })
+                    DropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.Rounded.DriveFileMove, null) }, onClick = { menuOpen = false; onMove() })
+                    DropdownMenuItem(text = { Text("Export to Public Downloads") }, leadingIcon = { Icon(Icons.Rounded.Upload, null) }, onClick = { menuOpen = false; onExportPublic() })
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menuOpen = false; onDelete() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueDownloadRow(
+    item: DownloadEntity,
+    accent: Color,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val ext = LocalRonnyColors.current
+    val status = item.downloadStatus
+    val pct = (item.progress * 100f).toInt().coerceIn(0, 100)
+    val eta = if (status == DownloadStatus.DOWNLOADING && item.totalBytes > item.downloadedBytes) {
+        FormatUtils.formatEta(item.totalBytes - item.downloadedBytes, item.speedBytesPerSec)
+    } else ""
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(ext.surfaceElevated)
+            .border(1.dp, ext.borderSubtle, RoundedCornerShape(16.dp))
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val statusText = when (status) {
+                    DownloadStatus.QUEUED -> "Queued..."
+                    DownloadStatus.DOWNLOADING -> "${FormatUtils.formatSpeed(item.speedBytesPerSec)} • $pct% ${if (eta.isNotBlank()) "• $eta" else ""}"
+                    DownloadStatus.MERGING -> "Assembling into Private Vault..."
+                    DownloadStatus.PAUSED -> "Paused • $pct%"
+                    DownloadStatus.FAILED -> item.errorMessage ?: "Failed"
+                    else -> status.name
+                }
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
+            if (status == DownloadStatus.DOWNLOADING || status == DownloadStatus.QUEUED) {
+                IconButton(onClick = onPause) {
+                    Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = accent)
+                }
+            } else if (status == DownloadStatus.PAUSED || status == DownloadStatus.FAILED) {
+                IconButton(onClick = onResume) {
+                    Icon(
+                        if (status == DownloadStatus.FAILED) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
+                        contentDescription = "Resume",
+                        tint = accent
+                    )
+                }
+            }
+            IconButton(onClick = onCancel) {
+                Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        LinearProgressIndicator(
+            progress = { item.progress.coerceIn(0f, 1f) },
+            color = if (status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else accent,
+            trackColor = accent.copy(alpha = 0.16f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "${FormatUtils.formatBytes(item.downloadedBytes)} / ${if (item.totalBytes > 0) FormatUtils.formatBytes(item.totalBytes) else "Unknown"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (item.qualityLabel.isNotBlank()) {
+                Text(item.qualityLabel, style = MaterialTheme.typography.labelSmall, color = accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun EmptyStateBox(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.size(52.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun FolderNameDialog(
+    title: String,
+    initialName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var text by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            TextButton(enabled = text.isNotBlank(), onClick = { onConfirm(text.trim()) }) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}

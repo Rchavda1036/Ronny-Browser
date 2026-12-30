@@ -1,0 +1,136 @@
+package com.ronnyapps.ronnybrowser.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+@Database(
+    entities = [
+        BookmarkEntity::class,
+        HistoryEntity::class,
+        TabEntity::class,
+        VaultFolderEntity::class,
+        DownloadEntity::class
+    ],
+    version = 1,
+    exportSchema = true
+)
+abstract class RonnyDatabase : RoomDatabase() {
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun historyDao(): HistoryDao
+    abstract fun tabDao(): TabDao
+    abstract fun vaultFolderDao(): VaultFolderDao
+    abstract fun downloadDao(): DownloadDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: RonnyDatabase? = null
+
+        fun getInstance(context: Context): RonnyDatabase {
+            return INSTANCE ?: synchronized(this) {
+                val instance = Room.databaseBuilder(
+                    context.applicationContext,
+                    RonnyDatabase::class.java,
+                    "ronny_browser.db"
+                )
+                    .addCallback(object : Callback() {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            super.onCreate(db)
+                            INSTANCE?.let { database ->
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    seedDefaults(database)
+                                }
+                            }
+                        }
+                    })
+                    .fallbackToDestructiveMigration()
+                    .build()
+                INSTANCE = instance
+                instance
+            }
+        }
+
+        private suspend fun seedDefaults(db: RonnyDatabase) {
+            if (db.bookmarkDao().count() == 0) {
+                db.bookmarkDao().insertAll(
+                    listOf(
+                        BookmarkEntity(
+                            title = "Google",
+                            url = "https://www.google.com",
+                            folder = "Favorites",
+                            faviconColor = 0xFF38BDF8L,
+                            isSpeedDial = true,
+                            sortOrder = 0
+                        ),
+                        BookmarkEntity(
+                            title = "YouTube",
+                            url = "https://m.youtube.com",
+                            folder = "Media",
+                            faviconColor = 0xFFF87171L,
+                            isSpeedDial = true,
+                            sortOrder = 1
+                        ),
+                        BookmarkEntity(
+                            title = "Wikipedia",
+                            url = "https://en.m.wikipedia.org",
+                            folder = "Favorites",
+                            faviconColor = 0xFFA78BFAL,
+                            isSpeedDial = true,
+                            sortOrder = 2
+                        ),
+                        BookmarkEntity(
+                            title = "GitHub",
+                            url = "https://github.com",
+                            folder = "Dev",
+                            faviconColor = 0xFF818CF8L,
+                            isSpeedDial = true,
+                            sortOrder = 3
+                        ),
+                        BookmarkEntity(
+                            title = "Internet Archive",
+                            url = "https://archive.org",
+                            folder = "Media",
+                            faviconColor = 0xFF34D399L,
+                            isSpeedDial = true,
+                            sortOrder = 4
+                        ),
+                        BookmarkEntity(
+                            title = "Vimeo",
+                            url = "https://vimeo.com",
+                            folder = "Media",
+                            faviconColor = 0xFF2DD4BFL,
+                            isSpeedDial = true,
+                            sortOrder = 5
+                        ),
+                        BookmarkEntity(
+                            title = "Reddit",
+                            url = "https://www.reddit.com",
+                            folder = "Favorites",
+                            faviconColor = 0xFFFB923CL,
+                            isSpeedDial = true,
+                            sortOrder = 6
+                        ),
+                        BookmarkEntity(
+                            title = "MDN Docs",
+                            url = "https://developer.mozilla.org",
+                            folder = "Dev",
+                            faviconColor = 0xFF60A5FAL,
+                            isSpeedDial = true,
+                            sortOrder = 7
+                        )
+                    )
+                )
+            }
+            if (db.vaultFolderDao().count() == 0) {
+                db.vaultFolderDao().insert(VaultFolderEntity(name = "Saved Videos", sortOrder = 0))
+                db.vaultFolderDao().insert(VaultFolderEntity(name = "Music & Audio", sortOrder = 1))
+                db.vaultFolderDao().insert(VaultFolderEntity(name = "Watch Later", sortOrder = 2))
+            }
+        }
+    }
+}

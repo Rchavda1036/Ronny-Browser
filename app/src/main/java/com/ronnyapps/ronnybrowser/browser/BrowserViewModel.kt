@@ -1,0 +1,948 @@
+package com.ronnyapps.ronnybrowser.browser
+
+import android.annotation.SuppressLint
+import android.app.Application
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import com.ronnyapps.ronnybrowser.RonnyBrowserApp
+import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
+import com.ronnyapps.ronnybrowser.data.local.BookmarkEntity
+import com.ronnyapps.ronnybrowser.data.local.TabEntity
+import com.ronnyapps.ronnybrowser.data.repository.BrowserSettings
+import com.ronnyapps.ronnybrowser.data.repository.OmniboxSuggestion
+import com.ronnyapps.ronnybrowser.data.repository.ThemeMode
+import com.ronnyapps.ronnybrowser.media.DetectedMedia
+import com.ronnyapps.ronnybrowser.media.MediaKind
+import com.ronnyapps.ronnybrowser.media.MediaSniffer
+import com.ronnyapps.ronnybrowser.media.MediaSnifferScript
+import com.ronnyapps.ronnybrowser.player.PlayerActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+data class BrowserTabState(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "New Tab",
+    val url: String = SmartUrlUtils.HOME_URL,
+    val isIncognito: Boolean = false,
+    val isLoading: Boolean = false,
+    val progress: Int = 0,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val isDesktopMode: Boolean = false,
+    val blockedCount: Int = 0,
+    val detectedMedia: List<DetectedMedia> = emptyList(),
+    val drmDetectedOnPage: Boolean = false,
+    val mediaBarDismissed: Boolean = false,
+    val thumbnailPath: String? = null,
+    val lastAccessedAt: Long = System.currentTimeMillis()
+)
+
+data class FindInPageState(
+    val active: Boolean = false,
+    val query: String = "",
+    val activeMatchIndex: Int = 0,
+    val totalMatches: Int = 0
+)
+
+class BrowserViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as RonnyBrowserApp
+    val settingsRepo = app.settingsRepository
+    val browserRepo = app.browserRepository
+    val downloadEngine = app.downloadEngine
+    val vaultStorage = app.vaultStorage
+    val adBlocker = app.adBlockerEngine
+
+    val settings: StateFlow<BrowserSettings> = settingsRepo.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, BrowserSettings())
+
+    val bookmarks = browserRepo.bookmarks
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val speedDial = browserRepo.speedDial
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val bookmarkFolders = browserRepo.bookmarkFolders
+        .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("Favorites", "General", "Media"))
+
+    val history = browserRepo.history
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val vaultFolders = app.database.vaultFolderDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _tabs = MutableStateFlow<List<BrowserTabState>>(emptyList())
+    val tabs: StateFlow<List<BrowserTabState>> = _tabs.asStateFlow()
+
+    private val _activeTabId = MutableStateFlow<String>("")
+    val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
+
+    private val _suggestions = MutableStateFlow<List<OmniboxSuggestion>>(emptyList())
+    val suggestions: StateFlow<List<OmniboxSuggestion>> = _suggestions.asStateFlow()
+
+    private val _bottomBarVisible = MutableStateFlow(true)
+    val bottomBarVisible: StateFlow<Boolean> = _bottomBarVisible.asStateFlow()
+
+    private val _findState = MutableStateFlow(FindInPageState())
+    val findState: StateFlow<FindInPageState> = _findState.asStateFlow()
+
+    private val _fullscreenCustomView = MutableStateFlow<View?>(null)
+    val fullscreenCustomView: StateFlow<View?> = _fullscreenCustomView.asStateFlow()
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+
+    private val webViews = ConcurrentHashMap<String, WebView>()
+    private val tabMediaDedup = ConcurrentHashMap<String, MutableSet<String>>()
+    private val incognitoVisitedHosts = ConcurrentHashMap.newKeySet<String>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastScrollY = 0
+    private var defaultMobileUa: String = ""
+
+    private val desktopUserAgent =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = browserRepo.loadSavedTabs()
+            if (saved.isNotEmpty()) {
+                val restored = saved.map {
+                    BrowserTabState(
+                        id = it.id,
+                        title = it.title.ifBlank { "New Tab" },
+                        url = it.url.ifBlank { SmartUrlUtils.HOME_URL },
+                        isIncognito = false,
+                        thumbnailPath = it.thumbnailPath,
+                        lastAccessedAt = it.lastAccessedAt
+                    )
+                }
+                _tabs.value = restored
+                _activeTabId.value = saved.firstOrNull { it.isActive }?.id ?: restored.first().id
+            } else {
+                val firstTab = BrowserTabState(title = "New Tab", url = SmartUrlUtils.HOME_URL)
+                _tabs.value = listOf(firstTab)
+                _activeTabId.value = firstTab.id
+            }
+        }
+
+        viewModelScope.launch {
+            settings.collect { current ->
+                applyForceDarkToAllWebViews(current)
+            }
+        }
+    }
+
+    fun getActiveTab(): BrowserTabState? {
+        return _tabs.value.firstOrNull { it.id == _activeTabId.value } ?: _tabs.value.firstOrNull()
+    }
+
+    fun getOrCreateWebView(tabId: String): WebView {
+        webViews[tabId]?.let { return it }
+        val tab = _tabs.value.firstOrNull { it.id == tabId }
+            ?: BrowserTabState(id = tabId)
+        val wv = createConfiguredWebView(tab)
+        webViews[tabId] = wv
+        if (!SmartUrlUtils.isHomeUrl(tab.url)) {
+            wv.loadUrl(tab.url)
+        }
+        return wv
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(tab: BrowserTabState): WebView {
+        val wv = WebView(app).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isFocusable = true
+            isFocusableInTouchMode = true
+
+            if (defaultMobileUa.isEmpty()) {
+                defaultMobileUa = settings.userAgentString
+            }
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = !tab.isIncognito
+                databaseEnabled = !tab.isIncognito
+                mediaPlaybackRequiresUserGesture = false
+                allowFileAccess = false
+                allowContentAccess = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                cacheMode = if (tab.isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+                @Suppress("DEPRECATION")
+                saveFormData = !tab.isIncognito
+                userAgentString = if (tab.isDesktopMode) desktopUserAgent else defaultMobileUa
+            }
+
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(this, !tab.isIncognito)
+
+            applyForceDarkToWebView(this, this@BrowserViewModel.settings.value)
+
+            addJavascriptInterface(
+                MediaJsBridge(tab.id),
+                "RonnyMediaBridge"
+            )
+
+            setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+                if (_activeTabId.value == tab.id) {
+                    _findState.update {
+                        it.copy(
+                            activeMatchIndex = if (numberOfMatches > 0) activeMatchOrdinal + 1 else 0,
+                            totalMatches = numberOfMatches
+                        )
+                    }
+                }
+            }
+
+            setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                if (_activeTabId.value != tab.id) return@setOnScrollChangeListener
+                if (!this@BrowserViewModel.settings.value.bottomBarAutoHide) {
+                    _bottomBarVisible.value = true
+                    return@setOnScrollChangeListener
+                }
+                val dy = scrollY - oldScrollY
+                if (scrollY < 48 || dy < -18) {
+                    _bottomBarVisible.value = true
+                } else if (dy > 24 && scrollY > 120) {
+                    _bottomBarVisible.value = false
+                }
+                lastScrollY = scrollY
+            }
+
+            webViewClient = createWebViewClient(tab.id, tab.isIncognito)
+            webChromeClient = createWebChromeClient(tab.id)
+        }
+        return wv
+    }
+
+    private fun createWebViewClient(tabId: String, isIncognito: Boolean): WebViewClient {
+        return object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString() ?: return null
+                val tabSnapshot = _tabs.value.firstOrNull { it.id == tabId }
+                val pageUrl = tabSnapshot?.url ?: ""
+                val curSettings = this@BrowserViewModel.settings.value
+
+                // 1) Ad & tracker blocker (global + per-site whitelist)
+                if (curSettings.adBlockEnabled &&
+                    !adBlocker.isSiteWhitelisted(pageUrl, curSettings.adBlockWhitelistedHosts) &&
+                    adBlocker.shouldBlock(reqUrl, pageUrl, request.isForMainFrame)
+                ) {
+                    mainHandler.post {
+                        updateTab(tabId) { it.copy(blockedCount = it.blockedCount + 1) }
+                    }
+                    return adBlocker.emptyResponse()
+                }
+
+                // 2) Network-layer media sniffer (non-blocking)
+                if (!request.isForMainFrame) {
+                    val mimeHint = request.requestHeaders["Accept"]
+                    val ua = if (tabSnapshot?.isDesktopMode == true) desktopUserAgent else defaultMobileUa
+                    val candidate = MediaSniffer.buildCandidate(
+                        url = reqUrl,
+                        pageUrl = pageUrl,
+                        pageTitle = tabSnapshot?.title.orEmpty(),
+                        requestHeaders = request.requestHeaders ?: emptyMap(),
+                        userAgent = ua,
+                        mimeHint = if (mimeHint?.startsWith("video/") == true || mimeHint?.startsWith("audio/") == true) mimeHint else null
+                    )
+                    if (candidate != null) {
+                        recordDetectedMedia(tabId, candidate)
+                    }
+                }
+
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return false
+                val url = uri.toString()
+                val scheme = uri.scheme?.lowercase().orEmpty()
+
+                if (scheme == "http" || scheme == "https") {
+                    val curSettings = this@BrowserViewModel.settings.value
+                    val tabSnapshot = _tabs.value.firstOrNull { it.id == tabId }
+                    if (curSettings.adBlockEnabled &&
+                        !request.isForMainFrame &&
+                        !adBlocker.isSiteWhitelisted(tabSnapshot?.url, curSettings.adBlockWhitelistedHosts) &&
+                        adBlocker.shouldBlockPopupUrl(url)
+                    ) {
+                        updateTab(tabId) { it.copy(blockedCount = it.blockedCount + 1) }
+                        return true
+                    }
+
+                    // Optional auto-open native player for direct video URLs
+                    if (curSettings.autoOpenNativePlayer && request.hasGesture()) {
+                        val classified = MediaSniffer.classifyUrl(url)
+                        if (classified != null && classified.first != MediaKind.AUDIO_DIRECT) {
+                            val ua = if (tabSnapshot?.isDesktopMode == true) desktopUserAgent else defaultMobileUa
+                            val headers = MediaSniffer.captureHeaders(url, tabSnapshot?.url.orEmpty(), emptyMap(), ua)
+                            PlayerActivity.launch(
+                                context = app,
+                                url = url,
+                                title = tabSnapshot?.title.orEmpty().ifBlank { "Video" },
+                                headers = headers,
+                                pageUrl = tabSnapshot?.url.orEmpty(),
+                                isHls = classified.first == MediaKind.HLS
+                            )
+                            return true
+                        }
+                    }
+                    return false
+                }
+
+                if (scheme == "intent" || scheme == "mailto" || scheme == "tel") {
+                    runCatching {
+                        val intent = if (scheme == "intent") {
+                            Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                        } else {
+                            Intent(Intent.ACTION_VIEW, uri)
+                        }
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        app.startActivity(intent)
+                    }
+                    return true
+                }
+                return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                val safeUrl = url.orEmpty()
+                if (isIncognito && safeUrl.startsWith("http")) {
+                    val host = SmartUrlUtils.extractHost(safeUrl)
+                    if (host.isNotBlank()) incognitoVisitedHosts.add(host)
+                }
+                tabMediaDedup[tabId]?.clear()
+                updateTab(tabId) {
+                    it.copy(
+                        url = safeUrl.ifBlank { it.url },
+                        isLoading = true,
+                        progress = 8,
+                        blockedCount = 0,
+                        detectedMedia = emptyList(),
+                        drmDetectedOnPage = false,
+                        mediaBarDismissed = false,
+                        canGoBack = view?.canGoBack() ?: false,
+                        canGoForward = view?.canGoForward() ?: false
+                    )
+                }
+                _bottomBarVisible.value = true
+                view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                val safeUrl = url.orEmpty()
+                val title = view?.title.orEmpty().ifBlank { SmartUrlUtils.extractDisplayUrl(safeUrl) }
+                updateTab(tabId) {
+                    it.copy(
+                        url = safeUrl.ifBlank { it.url },
+                        title = title.ifBlank { it.title },
+                        isLoading = false,
+                        progress = 100,
+                        canGoBack = view?.canGoBack() ?: false,
+                        canGoForward = view?.canGoForward() ?: false
+                    )
+                }
+
+                view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
+                view?.let { applyForceDarkCssIfNeeded(it, this@BrowserViewModel.settings.value) }
+
+                if (!isIncognito && safeUrl.startsWith("http")) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        browserRepo.recordHistory(title, safeUrl)
+                        persistTabsAsync()
+                    }
+                }
+                if (!isIncognito && view != null) {
+                    captureTabThumbnail(tabId, view)
+                }
+            }
+        }
+    }
+
+    private fun createWebChromeClient(tabId: String): WebChromeClient {
+        return object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                updateTab(tabId) {
+                    it.copy(
+                        progress = newProgress,
+                        isLoading = newProgress < 100,
+                        canGoBack = view?.canGoBack() ?: false,
+                        canGoForward = view?.canGoForward() ?: false
+                    )
+                }
+                if (newProgress in 40..90) {
+                    view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
+                }
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!title.isNullOrBlank()) {
+                    updateTab(tabId) { it.copy(title = title) }
+                }
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val curSettings = this@BrowserViewModel.settings.value
+                val tab = _tabs.value.firstOrNull { it.id == tabId }
+                // Block non-user-gesture ad popups cleanly
+                if (!isUserGesture && curSettings.adBlockEnabled &&
+                    !adBlocker.isSiteWhitelisted(tab?.url, curSettings.adBlockWhitelistedHosts)
+                ) {
+                    updateTab(tabId) { it.copy(blockedCount = it.blockedCount + 1) }
+                    return false
+                }
+                val newTab = openNewTab(
+                    url = SmartUrlUtils.HOME_URL,
+                    isIncognito = tab?.isIncognito ?: false,
+                    switchToIt = isUserGesture
+                )
+                val targetWebView = getOrCreateWebView(newTab.id)
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = targetWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) return
+                fullscreenCallback?.onCustomViewHidden()
+                fullscreenCallback = callback
+                _fullscreenCustomView.value = view
+            }
+
+            override fun onHideCustomView() {
+                _fullscreenCustomView.value = null
+                fullscreenCallback?.onCustomViewHidden()
+                fullscreenCallback = null
+            }
+        }
+    }
+
+    private inner class MediaJsBridge(private val tabId: String) {
+        @JavascriptInterface
+        fun onMediaFound(payloadJson: String) {
+            try {
+                val obj = JSONObject(payloadJson)
+                val url = obj.optString("url")
+                if (url.isBlank()) return
+                val kindHint = obj.optString("kind", "video")
+                val pageTitle = obj.optString("title")
+                val poster = obj.optString("poster").takeIf { it.isNotBlank() }
+                val durMs = obj.optLong("durationMs", 0L)
+                val width = obj.optInt("width", 0)
+                val height = obj.optInt("height", 0)
+                val drm = obj.optBoolean("drm", false)
+
+                val tabSnapshot = _tabs.value.firstOrNull { it.id == tabId } ?: return
+                val ua = if (tabSnapshot.isDesktopMode) desktopUserAgent else defaultMobileUa
+                val mimeHint = if (kindHint == "audio") "audio/mpeg" else "video/mp4"
+                val candidate = MediaSniffer.buildCandidate(
+                    url = url,
+                    pageUrl = tabSnapshot.url,
+                    pageTitle = pageTitle.ifBlank { tabSnapshot.title },
+                    requestHeaders = emptyMap(),
+                    userAgent = ua,
+                    mimeHint = mimeHint,
+                    posterUrl = poster,
+                    durationMs = durMs,
+                    width = width,
+                    height = height,
+                    isDrm = drm
+                ) ?: return
+                recordDetectedMedia(tabId, candidate)
+            } catch (_: Exception) {
+                // Ignore malformed JS payloads
+            }
+        }
+
+        @JavascriptInterface
+        fun onDrmDetected(keySystem: String) {
+            mainHandler.post {
+                updateTab(tabId) { it.copy(drmDetectedOnPage = true) }
+            }
+        }
+    }
+
+    private fun recordDetectedMedia(tabId: String, candidate: DetectedMedia) {
+        val seen = tabMediaDedup.getOrPut(tabId) { ConcurrentHashMap.newKeySet() }
+        val key = MediaSniffer.canonicalKey(candidate.url)
+        if (!seen.add(key)) return
+
+        mainHandler.post {
+            updateTab(tabId) { tab ->
+                val merged = (tab.detectedMedia + candidate).distinctBy { MediaSniffer.canonicalKey(it.url) }
+                // Prefer HLS/DASH/higher-res videos first
+                val sorted = merged.sortedWith(
+                    compareByDescending<DetectedMedia> { it.kind == MediaKind.HLS }
+                        .thenByDescending { it.height }
+                        .thenByDescending { it.detectedAt }
+                )
+                tab.copy(detectedMedia = sorted.take(20))
+            }
+        }
+    }
+
+    fun dismissMediaBar(tabId: String) {
+        updateTab(tabId) { it.copy(mediaBarDismissed = true) }
+    }
+
+    fun showMediaBar(tabId: String) {
+        updateTab(tabId) { it.copy(mediaBarDismissed = false) }
+    }
+
+    fun seekFullscreenWebVideo(deltaSeconds: Int) {
+        val activeId = _activeTabId.value
+        val wv = webViews[activeId] ?: return
+        wv.evaluateJavascript(MediaSnifferScript.seekActiveVideoJs(deltaSeconds), null)
+    }
+
+    fun exitFullscreenCustomView() {
+        _fullscreenCustomView.value = null
+        fullscreenCallback?.onCustomViewHidden()
+        fullscreenCallback = null
+    }
+
+    fun navigate(rawInput: String, tabId: String = _activeTabId.value) {
+        val resolved = SmartUrlUtils.resolveInput(rawInput, settings.value.searchEngineUrl)
+        tabMediaDedup[tabId]?.clear()
+        updateTab(tabId) {
+            it.copy(
+                url = resolved,
+                title = if (SmartUrlUtils.isHomeUrl(resolved)) "New Tab" else SmartUrlUtils.extractDisplayUrl(resolved),
+                detectedMedia = emptyList(),
+                drmDetectedOnPage = false,
+                mediaBarDismissed = false,
+                blockedCount = 0
+            )
+        }
+        _bottomBarVisible.value = true
+        if (!SmartUrlUtils.isHomeUrl(resolved)) {
+            val wv = getOrCreateWebView(tabId)
+            wv.loadUrl(resolved)
+        }
+        clearSuggestions()
+        persistTabsAsync()
+    }
+
+    fun goHome() {
+        val home = settings.value.homePageUrl
+        navigate(home)
+    }
+
+    fun goBack(): Boolean {
+        val active = getActiveTab() ?: return false
+        if (_fullscreenCustomView.value != null) {
+            exitFullscreenCustomView()
+            return true
+        }
+        if (SmartUrlUtils.isHomeUrl(active.url)) return false
+        val wv = webViews[active.id]
+        return if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+            true
+        } else {
+            navigate(SmartUrlUtils.HOME_URL, active.id)
+            true
+        }
+    }
+
+    fun goForward() {
+        val active = getActiveTab() ?: return
+        val wv = webViews[active.id]
+        if (wv != null && wv.canGoForward()) {
+            wv.goForward()
+        }
+    }
+
+    fun reloadOrStop() {
+        val active = getActiveTab() ?: return
+        if (SmartUrlUtils.isHomeUrl(active.url)) return
+        val wv = webViews[active.id] ?: return
+        if (active.isLoading) wv.stopLoading() else wv.reload()
+    }
+
+    fun reloadForce() {
+        val active = getActiveTab() ?: return
+        if (!SmartUrlUtils.isHomeUrl(active.url)) {
+            webViews[active.id]?.reload()
+        }
+    }
+
+    fun toggleDesktopSite() {
+        val active = getActiveTab() ?: return
+        val next = !active.isDesktopMode
+        updateTab(active.id) { it.copy(isDesktopMode = next) }
+        webViews[active.id]?.let { wv ->
+            wv.settings.userAgentString = if (next) desktopUserAgent else defaultMobileUa
+            if (!SmartUrlUtils.isHomeUrl(active.url)) {
+                wv.reload()
+            }
+        }
+    }
+
+    fun toggleFindInPage(show: Boolean) {
+        if (!show) {
+            webViews[_activeTabId.value]?.clearMatches()
+            _findState.value = FindInPageState(active = false)
+        } else {
+            _findState.update { it.copy(active = true) }
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        _findState.update { it.copy(query = query) }
+        val wv = webViews[_activeTabId.value] ?: return
+        if (query.isBlank()) {
+            wv.clearMatches()
+            _findState.update { it.copy(activeMatchIndex = 0, totalMatches = 0) }
+        } else {
+            wv.findAllAsync(query)
+        }
+    }
+
+    fun findNext(forward: Boolean) {
+        webViews[_activeTabId.value]?.findNext(forward)
+    }
+
+    fun openNewTab(
+        url: String = SmartUrlUtils.HOME_URL,
+        isIncognito: Boolean = false,
+        switchToIt: Boolean = true
+    ): BrowserTabState {
+        val resolved = if (url == SmartUrlUtils.HOME_URL) url else SmartUrlUtils.resolveInput(url, settings.value.searchEngineUrl)
+        val tab = BrowserTabState(
+            title = if (isIncognito) "Private Tab" else "New Tab",
+            url = resolved,
+            isIncognito = isIncognito
+        )
+        _tabs.update { it + tab }
+        if (switchToIt) {
+            _activeTabId.value = tab.id
+            _bottomBarVisible.value = true
+        }
+        if (!SmartUrlUtils.isHomeUrl(resolved)) {
+            val wv = getOrCreateWebView(tab.id)
+            wv.loadUrl(resolved)
+        }
+        persistTabsAsync()
+        return tab
+    }
+
+    fun switchToTab(tabId: String) {
+        val prev = getActiveTab()
+        if (prev != null && !prev.isIncognito && !SmartUrlUtils.isHomeUrl(prev.url)) {
+            webViews[prev.id]?.let { captureTabThumbnail(prev.id, it) }
+        }
+        _activeTabId.value = tabId
+        _bottomBarVisible.value = true
+        updateTab(tabId) { it.copy(lastAccessedAt = System.currentTimeMillis()) }
+        persistTabsAsync()
+    }
+
+    fun closeTab(tabId: String) {
+        val currentList = _tabs.value
+        val target = currentList.firstOrNull { it.id == tabId } ?: return
+        destroyWebView(tabId)
+        target.thumbnailPath?.let { runCatching { File(it).delete() } }
+
+        val remaining = currentList.filterNot { it.id == tabId }
+        val wasIncognito = target.isIncognito
+
+        if (remaining.isEmpty()) {
+            val fresh = BrowserTabState(isIncognito = false)
+            _tabs.value = listOf(fresh)
+            _activeTabId.value = fresh.id
+        } else {
+            _tabs.value = remaining
+            if (_activeTabId.value == tabId) {
+                val sameType = remaining.lastOrNull { it.isIncognito == wasIncognito }
+                _activeTabId.value = (sameType ?: remaining.last()).id
+            }
+        }
+
+        if (wasIncognito && remaining.none { it.isIncognito }) {
+            wipeIncognitoData()
+        }
+        persistTabsAsync()
+    }
+
+    fun closeAllTabs(incognitoOnly: Boolean) {
+        val current = _tabs.value
+        val toClose = if (incognitoOnly) current.filter { it.isIncognito } else current
+        toClose.forEach { tab ->
+            destroyWebView(tab.id)
+            tab.thumbnailPath?.let { runCatching { File(it).delete() } }
+        }
+        val remaining = current.filterNot { it in toClose }
+        if (remaining.isEmpty()) {
+            val fresh = BrowserTabState(isIncognito = false)
+            _tabs.value = listOf(fresh)
+            _activeTabId.value = fresh.id
+        } else {
+            _tabs.value = remaining
+            if (remaining.none { it.id == _activeTabId.value }) {
+                _activeTabId.value = remaining.last().id
+            }
+        }
+        if (incognitoOnly || toClose.any { it.isIncognito }) {
+            wipeIncognitoData()
+        }
+        persistTabsAsync()
+    }
+
+    private fun destroyWebView(tabId: String) {
+        tabMediaDedup.remove(tabId)
+        webViews.remove(tabId)?.let { wv ->
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.stopLoading()
+            wv.clearHistory()
+            wv.clearCache(false)
+            wv.removeAllViews()
+            wv.destroy()
+        }
+    }
+
+    /**
+     * Best-effort WebView privacy cleanup when Private/Incognito tabs close.
+     * Clears WebView cache, form data, and expires cookies for hosts visited in private mode
+     * that aren't open in any normal tab.
+     */
+    private fun wipeIncognitoData() {
+        val normalHosts = _tabs.value
+            .filter { !it.isIncognito }
+            .mapNotNull { SmartUrlUtils.extractHost(it.url).takeIf { h -> h.isNotBlank() } }
+            .toSet()
+
+        val cookieManager = CookieManager.getInstance()
+        incognitoVisitedHosts.forEach { host ->
+            if (host !in normalHosts) {
+                cookieManager.setCookie("https://$host", "x=; Max-Age=0")
+                cookieManager.setCookie("http://$host", "x=; Max-Age=0")
+                runCatching { WebStorage.getInstance().deleteOrigin("https://$host") }
+            }
+        }
+        incognitoVisitedHosts.clear()
+        cookieManager.flush()
+        WebView(app).apply {
+            clearCache(true)
+            clearFormData()
+            clearHistory()
+            destroy()
+        }
+    }
+
+    fun clearAllBrowserData(clearHistory: Boolean, clearCacheAndCookies: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (clearHistory) {
+                browserRepo.clearAllHistory()
+            }
+        }
+        if (clearCacheAndCookies) {
+            mainHandler.post {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                WebStorage.getInstance().deleteAllData()
+                webViews.values.forEach {
+                    it.clearCache(true)
+                    it.clearFormData()
+                }
+            }
+        }
+    }
+
+    fun querySuggestions(text: String) {
+        if (text.isBlank()) {
+            _suggestions.value = emptyList()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _suggestions.value = browserRepo.getSuggestions(text)
+        }
+    }
+
+    fun clearSuggestions() {
+        _suggestions.value = emptyList()
+    }
+
+    fun setBottomBarVisible(visible: Boolean) {
+        _bottomBarVisible.value = visible
+    }
+
+    fun saveBookmark(id: Long = 0, title: String, url: String, folder: String, isSpeedDial: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            browserRepo.saveBookmark(id, title, url, folder, isSpeedDial)
+        }
+    }
+
+    fun deleteBookmark(bookmark: BookmarkEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            browserRepo.deleteBookmark(bookmark)
+        }
+    }
+
+    fun toggleBookmarkForActiveTab() {
+        val active = getActiveTab() ?: return
+        if (SmartUrlUtils.isHomeUrl(active.url)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = browserRepo.getBookmarkByUrl(active.url)
+            if (existing != null) {
+                browserRepo.deleteBookmark(existing)
+            } else {
+                browserRepo.saveBookmark(
+                    title = active.title,
+                    url = active.url,
+                    folder = "Favorites",
+                    isSpeedDial = false
+                )
+            }
+        }
+    }
+
+    private fun updateTab(tabId: String, transform: (BrowserTabState) -> BrowserTabState) {
+        _tabs.update { list ->
+            list.map { if (it.id == tabId) transform(it) else it }
+        }
+    }
+
+    private fun persistTabsAsync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val activeId = _activeTabId.value
+            val entities = _tabs.value
+                .filter { !it.isIncognito }
+                .mapIndexed { idx, t ->
+                    TabEntity(
+                        id = t.id,
+                        title = t.title,
+                        url = t.url,
+                        isIncognito = false,
+                        isActive = t.id == activeId,
+                        sortOrder = idx,
+                        lastAccessedAt = t.lastAccessedAt,
+                        thumbnailPath = t.thumbnailPath
+                    )
+                }
+            browserRepo.persistNormalTabs(entities)
+        }
+    }
+
+    private fun captureTabThumbnail(tabId: String, webView: WebView) {
+        if (webView.width <= 0 || webView.height <= 0) return
+        runCatching {
+            val w = 320
+            val h = ((webView.height.toFloat() / webView.width.toFloat()) * w).toInt().coerceIn(180, 560)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+            val canvas = android.graphics.Canvas(bmp)
+            val scale = w.toFloat() / webView.width.toFloat()
+            canvas.scale(scale, scale)
+            webView.draw(canvas)
+            viewModelScope.launch(Dispatchers.IO) {
+                val outFile = File(vaultStorage.tabThumbsDir, "tab_$tabId.jpg")
+                FileOutputStream(outFile).use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 70, fos)
+                }
+                bmp.recycle()
+                updateTab(tabId) { it.copy(thumbnailPath = outFile.absolutePath) }
+            }
+        }
+    }
+
+    private fun applyForceDarkToAllWebViews(s: BrowserSettings) {
+        mainHandler.post {
+            webViews.values.forEach { wv ->
+                applyForceDarkToWebView(wv, s)
+                applyForceDarkCssIfNeeded(wv, s)
+            }
+        }
+    }
+
+    private fun isDarkModeActive(s: BrowserSettings): Boolean {
+        return when (s.themeMode) {
+            ThemeMode.DARK, ThemeMode.AMOLED -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> {
+                val mask = app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+                mask == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+    }
+
+    private fun applyForceDarkToWebView(wv: WebView, s: BrowserSettings) {
+        val wantDark = s.forceDarkWebpages && isDarkModeActive(s)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, wantDark)
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            @Suppress("DEPRECATION")
+            WebSettingsCompat.setForceDark(
+                wv.settings,
+                if (wantDark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF
+            )
+        }
+    }
+
+    private fun applyForceDarkCssIfNeeded(wv: WebView, s: BrowserSettings) {
+        val wantDark = s.forceDarkWebpages && isDarkModeActive(s)
+        val hasNativeAlgorithmic = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
+        if (!hasNativeAlgorithmic) {
+            wv.evaluateJavascript(
+                if (wantDark) MediaSnifferScript.FORCE_DARK_CSS_JS else MediaSnifferScript.REMOVE_FORCE_DARK_CSS_JS,
+                null
+            )
+        }
+    }
+
+    override fun onCleared() {
+        webViews.keys.toList().forEach { destroyWebView(it) }
+        super.onCleared()
+    }
+}

@@ -1,0 +1,163 @@
+package com.ronnyapps.ronnybrowser.data.local
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks ORDER BY sortOrder ASC, createdAt DESC")
+    fun observeAll(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE isSpeedDial = 1 ORDER BY sortOrder ASC, createdAt ASC")
+    fun observeSpeedDial(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT DISTINCT folder FROM bookmarks ORDER BY folder ASC")
+    fun observeFolders(): Flow<List<String>>
+
+    @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
+    suspend fun getByUrl(url: String): BookmarkEntity?
+
+    @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
+    fun observeByUrl(url: String): Flow<BookmarkEntity?>
+
+    @Query("SELECT * FROM bookmarks WHERE title LIKE '%' || :query || '%' OR url LIKE '%' || :query || '%' ORDER BY isSpeedDial DESC, createdAt DESC LIMIT 10")
+    suspend fun search(query: String): List<BookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(bookmark: BookmarkEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(bookmarks: List<BookmarkEntity>)
+
+    @Update
+    suspend fun update(bookmark: BookmarkEntity)
+
+    @Delete
+    suspend fun delete(bookmark: BookmarkEntity)
+
+    @Query("DELETE FROM bookmarks WHERE url = :url")
+    suspend fun deleteByUrl(url: String)
+
+    @Query("SELECT COUNT(*) FROM bookmarks")
+    suspend fun count(): Int
+}
+
+@Dao
+interface HistoryDao {
+    @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 500")
+    fun observeAll(): Flow<List<HistoryEntity>>
+
+    @Query("SELECT * FROM history WHERE title LIKE '%' || :query || '%' OR url LIKE '%' || :query || '%' GROUP BY url ORDER BY MAX(visitedAt) DESC LIMIT 10")
+    suspend fun searchUnique(query: String): List<HistoryEntity>
+
+    @Insert
+    suspend fun insert(entry: HistoryEntity)
+
+    @Delete
+    suspend fun delete(entry: HistoryEntity)
+
+    @Query("DELETE FROM history WHERE visitedAt >= :sinceTimestamp")
+    suspend fun deleteSince(sinceTimestamp: Long)
+
+    @Query("DELETE FROM history")
+    suspend fun clearAll()
+}
+
+@Dao
+interface TabDao {
+    @Query("SELECT * FROM tabs WHERE isIncognito = 0 ORDER BY sortOrder ASC, lastAccessedAt ASC")
+    suspend fun getNormalTabs(): List<TabEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(tabs: List<TabEntity>)
+
+    @Query("DELETE FROM tabs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface VaultFolderDao {
+    @Query("SELECT * FROM vault_folders ORDER BY sortOrder ASC, name ASC")
+    fun observeAll(): Flow<List<VaultFolderEntity>>
+
+    @Query("SELECT * FROM vault_folders ORDER BY sortOrder ASC, name ASC")
+    suspend fun getAll(): List<VaultFolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(folder: VaultFolderEntity): Long
+
+    @Update
+    suspend fun update(folder: VaultFolderEntity)
+
+    @Delete
+    suspend fun delete(folder: VaultFolderEntity)
+
+    @Query("SELECT COUNT(*) FROM vault_folders")
+    suspend fun count(): Int
+}
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE status = 'COMPLETED' ORDER BY createdAt DESC")
+    fun observeCompleted(): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED', 'MERGING', 'FAILED') ORDER BY createdAt DESC")
+    fun observeQueue(): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): DownloadEntity?
+
+    @Query("SELECT * FROM downloads WHERE status IN ('DOWNLOADING', 'MERGING', 'QUEUED')")
+    suspend fun getInProgress(): List<DownloadEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(download: DownloadEntity)
+
+    @Update
+    suspend fun update(download: DownloadEntity)
+
+    @Query("UPDATE downloads SET folderId = :targetFolderId, updatedAt = :now WHERE id IN (:ids)")
+    suspend fun moveToFolder(ids: List<String>, targetFolderId: Long?, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE downloads SET folderId = NULL, updatedAt = :now WHERE folderId = :folderId")
+    suspend fun unfileFolder(folderId: Long, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE downloads SET title = :title, updatedAt = :now WHERE id = :id")
+    suspend fun renameTitle(id: String, title: String, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE downloads SET status = :status, progress = :progress, downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, speedBytesPerSec = :speed, errorMessage = :error, updatedAt = :now WHERE id = :id")
+    suspend fun updateProgress(
+        id: String,
+        status: String,
+        progress: Float,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        speed: Long,
+        error: String? = null,
+        now: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE downloads SET status = 'COMPLETED', progress = 1.0, downloadedBytes = :finalSize, totalBytes = :finalSize, speedBytesPerSec = 0, localPath = :localPath, thumbnailPath = :thumbnailPath, durationMs = :durationMs, errorMessage = NULL, updatedAt = :now WHERE id = :id")
+    suspend fun markCompleted(
+        id: String,
+        localPath: String,
+        thumbnailPath: String?,
+        finalSize: Long,
+        durationMs: Long,
+        now: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM downloads WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM downloads WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+}
