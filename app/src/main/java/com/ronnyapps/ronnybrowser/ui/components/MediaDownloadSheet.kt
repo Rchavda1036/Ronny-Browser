@@ -51,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -137,7 +136,7 @@ fun MediaDownloadSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ext.surfaceElevated,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
@@ -153,22 +152,18 @@ fun MediaDownloadSheet(
             ) {
                 Column {
                     Text(
-                        "Detected Media (${detectedMedia.size})",
+                        "Page Media (${detectedMedia.size})",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        "Saves strictly to your Private In-App Vault",
+                        "Saves strictly to your Private Vault",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Icon(
-                    Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = ext.accentPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
+                Icon(Icons.Rounded.Lock, null, tint = ext.accentPrimary, modifier = Modifier.size(22.dp))
             }
 
             Spacer(Modifier.height(14.dp))
@@ -178,7 +173,7 @@ fun MediaDownloadSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(ext.surfacePill)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .padding(20.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -196,7 +191,6 @@ fun MediaDownloadSheet(
                 return@Column
             }
 
-            // Stream selector list
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -209,7 +203,10 @@ fun MediaDownloadSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) ext.accentPrimary.copy(alpha = 0.14f) else ext.surfacePill)
+                            .background(
+                                if (isSelected) ext.accentPrimary.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
                             .border(
                                 width = if (isSelected) 1.5.dp else 1.dp,
                                 color = if (isSelected) ext.accentPrimary else ext.borderSubtle,
@@ -223,12 +220,12 @@ fun MediaDownloadSheet(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(ext.accentPrimary.copy(alpha = 0.18f)),
+                                .background(ext.accentPrimary.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 if (item.isAudio) Icons.Rounded.Audiotrack else Icons.Rounded.Videocam,
-                                contentDescription = null,
+                                null,
                                 tint = ext.accentPrimary,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -239,6 +236,7 @@ fun MediaDownloadSheet(
                                 item.title,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -253,7 +251,7 @@ fun MediaDownloadSheet(
                                     color = ext.accentPrimary,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(ext.accentPrimary.copy(alpha = 0.15f))
+                                        .background(ext.accentPrimary.copy(alpha = 0.14f))
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                                 if (item.resolutionLabel.isNotBlank()) {
@@ -281,18 +279,12 @@ fun MediaDownloadSheet(
                             }
                         }
                         if (isSelected) {
-                            Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = ext.accentPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Rounded.CheckCircle, null, tint = ext.accentPrimary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             }
 
-            // Quality selector (HLS)
             if (loadingMeta) {
                 Row(
                     modifier = Modifier.padding(vertical = 12.dp),
@@ -300,7 +292,7 @@ fun MediaDownloadSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ext.accentPrimary)
-                    Text("Inspecting stream qualities & size...", style = MaterialTheme.typography.bodyMedium)
+                    Text("Inspecting qualities & file size...", style = MaterialTheme.typography.bodyMedium)
                 }
             } else if (metaError != null) {
                 Row(
@@ -313,17 +305,15 @@ fun MediaDownloadSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                     Text(metaError!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 }
             } else if (hlsQualities.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                Text("Select Quality", style = MaterialTheme.typography.labelLarge)
+                Text("Select Quality", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(6.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     hlsQualities.forEach { q ->
@@ -350,7 +340,6 @@ fun MediaDownloadSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Editable filename
             OutlinedTextField(
                 value = fileName,
                 onValueChange = { fileName = it },
@@ -362,22 +351,17 @@ fun MediaDownloadSheet(
 
             Spacer(Modifier.height(12.dp))
 
-            // Vault Folder picker
-            Text("Vault Folder", style = MaterialTheme.typography.labelLarge)
+            Text("Vault Folder", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(6.dp))
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 vaultFolders.forEach { folder ->
                     FilterChip(
                         selected = selectedFolderId == folder.id,
                         onClick = { selectedFolderId = folder.id },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
+                        leadingIcon = { Icon(Icons.Rounded.Folder, null, modifier = Modifier.size(16.dp)) },
                         label = { Text(folder.name) }
                     )
                 }
@@ -386,23 +370,19 @@ fun MediaDownloadSheet(
                     onClick = { selectedFolderId = null },
                     label = { Text("Unfiled Vault") }
                 )
-                // Mandatory safety toggle: Public Downloads hidden unless explicitly enabled in Settings!
                 if (showPublicDownloadsOption) {
                     FilterChip(
                         selected = false,
                         enabled = false,
                         onClick = {},
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text("Public Export via Vault") }
+                        leadingIcon = { Icon(Icons.Rounded.Public, null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Export via Vault") }
                     )
                 }
             }
 
             Spacer(Modifier.height(16.dp))
 
-            // Actions
             val activeMedia = selectedMedia
             val finalUrl = selectedQuality?.streamUrl ?: activeMedia?.url.orEmpty()
             val canDownload = activeMedia != null && !activeMedia.isDrmProtected &&
@@ -413,17 +393,11 @@ fun MediaDownloadSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = {
-                        if (activeMedia != null) {
-                            onPlayInNativePlayer(activeMedia, finalUrl)
-                        }
-                    },
+                    onClick = { if (activeMedia != null) onPlayInNativePlayer(activeMedia, finalUrl) },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
+                    modifier = Modifier.weight(1f).height(50.dp)
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Play Now")
                 }
@@ -445,14 +419,12 @@ fun MediaDownloadSheet(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ext.accentPrimary,
-                        contentColor = Color(0xFF050A14)
+                        contentColor = ext.onAccentPrimary
                     ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1.35f)
-                        .height(50.dp)
+                    modifier = Modifier.weight(1.35f).height(50.dp)
                 ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Download", fontWeight = FontWeight.Bold)
                 }

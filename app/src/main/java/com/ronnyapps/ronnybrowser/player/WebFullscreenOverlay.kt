@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
@@ -26,11 +27,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,10 +60,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+private val OverlayScrimBg = Color(0xBD0A0C12)
+private val OverlayScrimInk = Color(0xFFF8FAFC)
+
 /**
  * Fullscreen HTML5 / blob MSE gesture overlay wrapping WebChromeClient.onShowCustomView.
- * Vertical drags adjust Brightness (left) / Volume (right), double-taps inject JS seek (-10s/+10s),
- * single taps pass straight through to the website's native controls when unlocked.
+ * Supports:
+ * - Left vertical swipe: Brightness HUD
+ * - Right vertical swipe: Volume HUD
+ * - Double-tap Left/Right: JS seek (-10s/+10s) with animated ripple HUD
+ * - Horizontal drag: Smooth JS timeline scrubbing with live preview timestamp
+ * - Floating controls: Download (with live downloading/saved badge), Manual Rotate, Lock, Exit
  */
 @Composable
 fun WebFullscreenOverlay(
@@ -68,7 +78,10 @@ fun WebFullscreenOverlay(
     seekIntervalSeconds: Int,
     accentColor: Color,
     hasDownloadableMedia: Boolean,
+    isDownloadingCurrent: Boolean,
+    isSavedCurrent: Boolean,
     onJsSeek: (Int) -> Unit,
+    onQueryProgress: ((currentMs: Long, durationMs: Long) -> Unit) -> Unit,
     onOpenDownloadSheet: () -> Unit,
     onExitFullscreen: () -> Unit
 ) {
@@ -81,8 +94,11 @@ fun WebFullscreenOverlay(
     var isLocked by remember { mutableStateOf(false) }
     var verticalHud by remember { mutableStateOf(VerticalHudState()) }
     var doubleTapHud by remember { mutableStateOf(DoubleTapHudState()) }
+    var scrubHud by remember { mutableStateOf(ScrubHudState()) }
     var lastTapForward by remember { mutableStateOf<Boolean?>(null) }
     var accumSeek by remember { mutableIntStateOf(0) }
+    var cachedCurrentMs by remember { mutableStateOf(0L) }
+    var cachedDurationMs by remember { mutableStateOf(0L) }
 
     DisposableEffect(activity) {
         val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -167,6 +183,23 @@ fun WebFullscreenOverlay(
                             delay(850L)
                             verticalHud = verticalHud.copy(visible = false)
                         }
+                    },
+                    onHorizontalDragStart = {
+                        onQueryProgress { cur, dur ->
+                            cachedCurrentMs = cur
+                            cachedDurationMs = dur
+                        }
+                        scrubHud = ScrubHudState(true, 0L, cachedCurrentMs, cachedDurationMs)
+                    },
+                    onHorizontalDragUpdate = { deltaMs ->
+                        val target = (cachedCurrentMs + deltaMs)
+                            .coerceIn(0L, if (cachedDurationMs > 0L) cachedDurationMs else Long.MAX_VALUE)
+                        scrubHud = ScrubHudState(true, deltaMs, target, cachedDurationMs)
+                    },
+                    onHorizontalDragEnd = { finalDeltaMs ->
+                        val secDelta = (finalDeltaMs / 1000L).toInt()
+                        if (secDelta != 0) onJsSeek(secDelta)
+                        scrubHud = scrubHud.copy(visible = false)
                     }
                 ).apply {
                     (customView.parent as? ViewGroup)?.removeView(customView)
@@ -195,6 +228,14 @@ fun WebFullscreenOverlay(
                 .padding(horizontal = 28.dp)
         )
 
+        ScrubPreviewHud(
+            state = scrubHud,
+            accentColor = accentColor,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(bottom = 84.dp)
+        )
+
         // Floating Mini Controls (top-right corner)
         Row(
             modifier = Modifier
@@ -202,24 +243,42 @@ fun WebFullscreenOverlay(
                 .statusBarsPadding()
                 .padding(12.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xB80B101B))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                .background(OverlayScrimBg)
+                .border(1.dp, OverlayScrimInk.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (!isLocked && hasDownloadableMedia) {
-                MiniOverlayIcon(
-                    icon = Icons.Rounded.Download,
-                    tint = accentColor,
-                    contentDescription = "Download",
-                    onClick = onOpenDownloadSheet
-                )
+                when {
+                    isDownloadingCurrent -> Box(
+                        modifier = Modifier.size(36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = accentColor,
+                            strokeWidth = 2.2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    isSavedCurrent -> MiniOverlayIcon(
+                        icon = Icons.Rounded.CheckCircle,
+                        tint = Color(0xFF34D399),
+                        contentDescription = "Saved in Vault",
+                        onClick = onOpenDownloadSheet
+                    )
+                    else -> MiniOverlayIcon(
+                        icon = Icons.Rounded.Download,
+                        tint = accentColor,
+                        contentDescription = "Download",
+                        onClick = onOpenDownloadSheet
+                    )
+                }
             }
             if (!isLocked) {
                 MiniOverlayIcon(
                     icon = Icons.Rounded.ScreenRotation,
-                    tint = Color.White,
+                    tint = OverlayScrimInk,
                     contentDescription = "Rotate",
                     onClick = {
                         activity?.let { act ->
@@ -235,14 +294,14 @@ fun WebFullscreenOverlay(
             }
             MiniOverlayIcon(
                 icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                tint = if (isLocked) accentColor else Color.White,
+                tint = if (isLocked) accentColor else OverlayScrimInk,
                 contentDescription = if (isLocked) "Unlock" else "Lock",
                 onClick = { isLocked = !isLocked }
             )
             if (!isLocked) {
                 MiniOverlayIcon(
                     icon = Icons.Rounded.Close,
-                    tint = Color.White,
+                    tint = OverlayScrimInk,
                     contentDescription = "Exit Fullscreen",
                     onClick = onExitFullscreen
                 )
@@ -260,12 +319,12 @@ fun WebFullscreenOverlay(
         ) {
             Text(
                 text = "Screen Locked • Tap lock icon to unlock",
-                color = Color.White,
+                color = OverlayScrimInk,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xCC0B101B))
+                    .background(OverlayScrimBg)
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             )
         }
@@ -283,7 +342,7 @@ private fun MiniOverlayIcon(
         modifier = Modifier
             .size(36.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.08f))
+            .background(OverlayScrimInk.copy(alpha = 0.08f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -297,15 +356,19 @@ private class GestureInterceptFrameLayout(
     private val onDoubleTapSide: (Boolean) -> Unit,
     private val onVerticalDragStart: (Boolean) -> Float,
     private val onVerticalDragUpdate: (Boolean, Float) -> Unit,
-    private val onVerticalDragEnd: () -> Unit
+    private val onVerticalDragEnd: () -> Unit,
+    private val onHorizontalDragStart: () -> Unit,
+    private val onHorizontalDragUpdate: (Long) -> Unit,
+    private val onHorizontalDragEnd: (Long) -> Unit
 ) : FrameLayout(context) {
 
     private var downX = 0f
     private var downY = 0f
-    private var isDraggingVertically = false
+    private var dragMode = 0 // 0=none, 1=vertical, 2=horizontal
     private var dragStartLevel = 0.5f
     private var dragIsLeft = false
-    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var lastHorizontalDeltaMs = 0L
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private val gestureDetector = GestureDetector(
         context,
@@ -332,15 +395,20 @@ private class GestureInterceptFrameLayout(
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
-                isDraggingVertically = false
+                dragMode = 0
+                lastHorizontalDeltaMs = 0L
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = abs(ev.x - downX)
                 val dy = abs(ev.y - downY)
                 if (dy > touchSlop * 2 && dy > dx * 1.4f) {
-                    isDraggingVertically = true
+                    dragMode = 1
                     dragIsLeft = downX < width * 0.5f
                     dragStartLevel = onVerticalDragStart(dragIsLeft)
+                    return true
+                } else if (dx > touchSlop * 2.5 && dx > dy * 1.6f) {
+                    dragMode = 2
+                    onHorizontalDragStart()
                     return true
                 }
             }
@@ -350,7 +418,7 @@ private class GestureInterceptFrameLayout(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (isLockedProvider()) return true
-        if (isDraggingVertically) {
+        if (dragMode == 1) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     val h = height.toFloat().coerceAtLeast(400f)
@@ -358,8 +426,23 @@ private class GestureInterceptFrameLayout(
                     onVerticalDragUpdate(dragIsLeft, dragStartLevel + delta)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    isDraggingVertically = false
+                    dragMode = 0
                     onVerticalDragEnd()
+                }
+            }
+            return true
+        }
+        if (dragMode == 2) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    val w = width.toFloat().coerceAtLeast(400f)
+                    val fraction = (event.x - downX) / w
+                    lastHorizontalDeltaMs = (fraction * 120_000f).toLong()
+                    onHorizontalDragUpdate(lastHorizontalDeltaMs)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragMode = 0
+                    onHorizontalDragEnd(lastHorizontalDeltaMs)
                 }
             }
             return true

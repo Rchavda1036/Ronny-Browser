@@ -159,7 +159,7 @@ fun HistoryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(ext.surfaceElevated)
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
                                     .border(1.dp, ext.borderSubtle, RoundedCornerShape(14.dp))
                                     .clickable { onOpenUrl(entry.url); onBack() }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -173,7 +173,7 @@ fun HistoryScreen(
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(entry.title, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
                                         "${SmartUrlUtils.extractDisplayUrl(entry.url)} • ${timeFmt.format(Date(entry.visitedAt))}",
                                         style = MaterialTheme.typography.labelSmall,

@@ -44,10 +44,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ClosedCaptionOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
@@ -116,9 +118,12 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.ronnyapps.ronnybrowser.RonnyBrowserApp
 import com.ronnyapps.ronnybrowser.core.FormatUtils
+import com.ronnyapps.ronnybrowser.data.local.DownloadStatus
+import com.ronnyapps.ronnybrowser.data.repository.BrowserSettings
 import com.ronnyapps.ronnybrowser.media.DetectedMedia
 import com.ronnyapps.ronnybrowser.media.MediaHttpClient
 import com.ronnyapps.ronnybrowser.media.MediaKind
+import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -135,6 +140,9 @@ private data class SubtitleOption(
     val groupIndex: Int,
     val trackIndex: Int
 )
+
+private val PlayerScrimInk = Color(0xFFF8FAFC)
+private val PlayerScrimBg = Color(0xCC0A0C12)
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -193,7 +201,9 @@ class PlayerActivity : ComponentActivity() {
         videoTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Ronny Player" }
         headersJson = intent.getStringExtra(EXTRA_HEADERS_JSON).orEmpty()
         pageUrl = intent.getStringExtra(EXTRA_PAGE_URL).orEmpty()
-        isLocalFile = intent.getBooleanExtra(EXTRA_IS_LOCAL, false) || sourceUrl.startsWith("file://")
+        isLocalFile = intent.getBooleanExtra(EXTRA_IS_LOCAL, false) ||
+            sourceUrl.startsWith("file://") ||
+            sourceUrl.startsWith("content://")
         isHlsHint = intent.getBooleanExtra(EXTRA_IS_HLS, false) || sourceUrl.lowercase().contains(".m3u8")
 
         if (sourceUrl.isBlank()) {
@@ -227,22 +237,22 @@ class PlayerActivity : ComponentActivity() {
 
         val mediaItem = MediaItem.Builder()
             .setUri(mediaUri)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(videoTitle)
-                    .build()
-            )
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(videoTitle).build())
             .build()
         player.setMediaItem(mediaItem)
         player.prepare()
         player.playWhenReady = true
 
         setContent {
-            val settings by app.settingsRepository.settingsFlow.collectAsState(
-                initial = com.ronnyapps.ronnybrowser.data.repository.BrowserSettings()
-            )
+            val settings by app.settingsRepository.settingsFlow.collectAsState(initial = BrowserSettings())
+            val allDownloads by app.downloadEngine.allDownloads.collectAsState()
+            val scope = rememberCoroutineScope()
             backgroundAudioEnabled = settings.backgroundAudioPlayback
-            val accentColor = Color(settings.accentPreset.primaryHex)
+            val accentColor = Color(settings.accentPreset.darkPrimaryHex)
+
+            val matchingDl = remember(allDownloads, sourceUrl) {
+                if (isLocalFile) null else allDownloads.firstOrNull { it.sourceUrl == sourceUrl }
+            }
 
             PlayerScreen(
                 player = player,
@@ -250,29 +260,43 @@ class PlayerActivity : ComponentActivity() {
                 isLocal = isLocalFile,
                 isInPip = isInPip,
                 seekIntervalSec = settings.seekIntervalSeconds,
+                backgroundAudioOn = settings.backgroundAudioPlayback,
                 accentColor = accentColor,
+                downloadStatus = matchingDl?.downloadStatus,
+                downloadProgress = matchingDl?.progress ?: 0f,
                 onBack = { finish() },
                 onEnterPip = { enterPip() },
+                onToggleBackgroundAudio = {
+                    scope.launch {
+                        app.settingsRepository.setBackgroundAudioPlayback(!settings.backgroundAudioPlayback)
+                    }
+                },
                 onToggleOrientation = { toggleManualOrientation() },
                 onAdjustBrightness = { level -> setWindowBrightness(level) },
                 getWindowBrightness = { getWindowBrightness() },
                 onDownloadRemote = {
-                    val kind = when {
-                        isHlsHint || sourceUrl.lowercase().contains(".m3u8") -> MediaKind.HLS
-                        sourceUrl.lowercase().contains(".mpd") -> MediaKind.DASH
-                        else -> MediaKind.VIDEO_DIRECT
+                    if (matchingDl == null || matchingDl.downloadStatus == DownloadStatus.FAILED) {
+                        val kind = when {
+                            isHlsHint || sourceUrl.lowercase().contains(".m3u8") -> MediaKind.HLS
+                            sourceUrl.lowercase().contains(".mpd") -> MediaKind.DASH
+                            else -> MediaKind.VIDEO_DIRECT
+                        }
+                        val detected = DetectedMedia(
+                            url = sourceUrl,
+                            title = videoTitle,
+                            pageUrl = pageUrl,
+                            kind = kind,
+                            mimeType = if (kind == MediaKind.HLS) "application/vnd.apple.mpegurl" else "video/mp4",
+                            extension = if (kind == MediaKind.HLS) "m3u8" else "mp4",
+                            headers = headers
+                        )
+                        app.downloadEngine.enqueue(detected)
+                        Toast.makeText(this, "Downloading to Private Vault", Toast.LENGTH_SHORT).show()
+                    } else if (matchingDl.downloadStatus == DownloadStatus.COMPLETED) {
+                        Toast.makeText(this, "Already saved in Private Vault", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "Download already in progress", Toast.LENGTH_SHORT).show()
                     }
-                    val detected = DetectedMedia(
-                        url = sourceUrl,
-                        title = videoTitle,
-                        pageUrl = pageUrl,
-                        kind = kind,
-                        mimeType = if (kind == MediaKind.HLS) "application/vnd.apple.mpegurl" else "video/mp4",
-                        extension = if (kind == MediaKind.HLS) "m3u8" else "mp4",
-                        headers = headers
-                    )
-                    app.downloadEngine.enqueue(detected)
-                    Toast.makeText(this, "Downloading to Private Vault", Toast.LENGTH_SHORT).show()
                 }
             )
         }
@@ -280,7 +304,10 @@ class PlayerActivity : ComponentActivity() {
 
     private fun buildPlayer(headers: Map<String, String>): ExoPlayer {
         val okHttpFactory = OkHttpDataSource.Factory(MediaHttpClient.client)
-            .setUserAgent(headers["User-Agent"] ?: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")
+            .setUserAgent(
+                headers["User-Agent"]
+                    ?: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
             .apply {
                 val filtered = headers.filterKeys {
                     !it.equals("Host", true) && !it.equals("Content-Length", true)
@@ -339,13 +366,6 @@ class PlayerActivity : ComponentActivity() {
         if (!isInPictureInPictureMode) hideSystemBars()
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (!backgroundAudioEnabled && playerRef?.isPlaying == true) {
-            // Keep clean pause behavior when leaving unless user explicitly clicks PiP
-        }
-    }
-
     override fun onStop() {
         super.onStop()
         if (!isInPip && !backgroundAudioEnabled) {
@@ -378,9 +398,13 @@ private fun PlayerScreen(
     isLocal: Boolean,
     isInPip: Boolean,
     seekIntervalSec: Int,
+    backgroundAudioOn: Boolean,
     accentColor: Color,
+    downloadStatus: DownloadStatus?,
+    downloadProgress: Float,
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
+    onToggleBackgroundAudio: () -> Unit,
     onToggleOrientation: () -> Unit,
     onAdjustBrightness: (Float) -> Unit,
     getWindowBrightness: () -> Float,
@@ -391,13 +415,13 @@ private fun PlayerScreen(
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val onAccent = remember(accentColor) { contrastInkFor(accentColor) }
 
     var isPlaying by remember { mutableStateOf(player.isPlaying) }
     var isBuffering by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var currentPos by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
-    var bufferedPos by remember { mutableLongStateOf(0L) }
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
@@ -428,10 +452,7 @@ private fun PlayerScreen(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-            }
-
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
@@ -439,11 +460,9 @@ private fun PlayerScreen(
                     errorMessage = null
                 }
             }
-
             override fun onPlayerError(error: PlaybackException) {
                 errorMessage = "Playback failed: ${error.errorCodeName}"
             }
-
             override fun onTracksChanged(tracks: Tracks) {
                 val opts = mutableListOf<SubtitleOption>()
                 tracks.groups.forEachIndexed { gIdx, group ->
@@ -466,7 +485,6 @@ private fun PlayerScreen(
         while (true) {
             if (!isSeekingSlider) {
                 currentPos = player.currentPosition.coerceAtLeast(0L)
-                bufferedPos = player.bufferedPosition.coerceAtLeast(0L)
                 duration = player.duration.coerceAtLeast(0L)
             }
             delay(350L)
@@ -502,12 +520,7 @@ private fun PlayerScreen(
             lastTapWasForward = forward
         }
         val tick = doubleTapHud.triggerCount + 1
-        doubleTapHud = DoubleTapHudState(
-            visible = true,
-            isForward = forward,
-            accumulatedSeconds = accumulatedSeek,
-            triggerCount = tick
-        )
+        doubleTapHud = DoubleTapHudState(true, forward, accumulatedSeek, tick)
         scope.launch {
             delay(750L)
             if (doubleTapHud.triggerCount == tick) {
@@ -523,7 +536,6 @@ private fun PlayerScreen(
             .background(Color.Black)
             .onSizeChanged { containerSize = it }
     ) {
-        // Video Surface
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -533,13 +545,10 @@ private fun PlayerScreen(
                     resizeMode = aspectMode.resizeMode
                 }
             },
-            update = { view ->
-                view.resizeMode = aspectMode.resizeMode
-            },
+            update = { view -> view.resizeMode = aspectMode.resizeMode },
             modifier = Modifier.fillMaxSize()
         )
 
-        // Gesture Layer (disabled into lock-only tap when screen is locked)
         if (!isInPip) {
             Box(
                 modifier = Modifier
@@ -553,13 +562,9 @@ private fun PlayerScreen(
                             onDoubleTap = { offset ->
                                 if (isLocked) return@detectTapGestures
                                 val w = containerSize.width.toFloat().coerceAtLeast(1f)
-                                if (offset.x < w * 0.45f) {
-                                    triggerDoubleTapSeek(false)
-                                } else if (offset.x > w * 0.55f) {
-                                    triggerDoubleTapSeek(true)
-                                } else {
-                                    if (player.isPlaying) player.pause() else player.play()
-                                }
+                                if (offset.x < w * 0.45f) triggerDoubleTapSeek(false)
+                                else if (offset.x > w * 0.55f) triggerDoubleTapSeek(true)
+                                else if (player.isPlaying) player.pause() else player.play()
                             }
                         )
                     }
@@ -616,10 +621,10 @@ private fun PlayerScreen(
                                             scrubTargetPos = (scrubStartPos + deltaMs)
                                                 .coerceIn(0L, duration.coerceAtLeast(0L))
                                             scrubHud = ScrubHudState(
-                                                visible = true,
-                                                deltaMs = scrubTargetPos - scrubStartPos,
-                                                targetMs = scrubTargetPos,
-                                                durationMs = duration
+                                                true,
+                                                scrubTargetPos - scrubStartPos,
+                                                scrubTargetPos,
+                                                duration
                                             )
                                         },
                                         onDragEnd = {
@@ -635,10 +640,8 @@ private fun PlayerScreen(
             )
         }
 
-        // HUD Overlays
         if (!isInPip) {
             DoubleTapRippleHud(state = doubleTapHud, accentColor = accentColor)
-
             VerticalAdjustHud(
                 state = verticalHud,
                 accentColor = accentColor,
@@ -649,7 +652,6 @@ private fun PlayerScreen(
                     )
                     .padding(horizontal = 32.dp)
             )
-
             ScrubPreviewHud(
                 state = scrubHud,
                 accentColor = accentColor,
@@ -659,26 +661,24 @@ private fun PlayerScreen(
             )
         }
 
-        // Buffering or Error indicator
         if (isBuffering && errorMessage == null) {
             CircularProgressIndicator(
                 color = accentColor,
                 strokeWidth = 3.dp,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(52.dp)
+                modifier = Modifier.align(Alignment.Center).size(52.dp)
             )
         }
+
         errorMessage?.let { msg ->
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xDD111827))
+                    .background(PlayerScrimBg)
                     .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(msg, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(msg, color = PlayerScrimInk, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "Retry",
@@ -696,20 +696,17 @@ private fun PlayerScreen(
             }
         }
 
-        // Locked Screen subtle unlock button
         if (isLocked && !isInPip) {
             AnimatedVisibility(
                 visible = controlsVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 24.dp)
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xCC0B101B))
+                        .background(PlayerScrimBg)
                         .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
                         .clickable {
                             isLocked = false
@@ -721,13 +718,12 @@ private fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = "Unlock", tint = accentColor, modifier = Modifier.size(20.dp))
-                    Text("Tap to Unlock", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Rounded.Lock, "Unlock", tint = accentColor, modifier = Modifier.size(20.dp))
+                    Text("Tap to Unlock", color = PlayerScrimInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        // Unlocked Full Controls
         AnimatedVisibility(
             visible = controlsVisible && !isLocked && !isInPip,
             enter = fadeIn(),
@@ -735,52 +731,74 @@ private fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Top Gradient & Bar
+                // Top Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent))
-                        )
+                        .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
                         .statusBarsPadding()
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = PlayerScrimInk)
                     }
                     Text(
                         text = title,
-                        color = Color.White,
+                        color = PlayerScrimInk,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .basicMarquee()
-                            .padding(end = 8.dp)
+                        modifier = Modifier.weight(1f).basicMarquee().padding(end = 8.dp)
                     )
                     if (subtitleOptions.isNotEmpty()) {
                         IconButton(onClick = { subtitlesSheetOpen = true }) {
                             Icon(
                                 if (subtitlesEnabled) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
-                                contentDescription = "Subtitles",
-                                tint = if (subtitlesEnabled) accentColor else Color.White
+                                "Subtitles",
+                                tint = if (subtitlesEnabled) accentColor else PlayerScrimInk
                             )
                         }
                     }
+                    IconButton(onClick = {
+                        onToggleBackgroundAudio()
+                        Toast.makeText(
+                            context,
+                            if (!backgroundAudioOn) "Background audio enabled" else "Background audio paused on leave",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        interactionTick++
+                    }) {
+                        Icon(
+                            Icons.Rounded.Headphones,
+                            "Background Audio",
+                            tint = if (backgroundAudioOn) accentColor else PlayerScrimInk.copy(alpha = 0.55f)
+                        )
+                    }
                     if (!isLocal) {
-                        IconButton(onClick = {
-                            onDownloadRemote()
-                            interactionTick++
-                        }) {
-                            Icon(Icons.Rounded.Download, contentDescription = "Download to Vault", tint = accentColor)
+                        when (downloadStatus) {
+                            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.MERGING -> {
+                                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        progress = { downloadProgress.coerceIn(0.1f, 1f) },
+                                        color = accentColor,
+                                        strokeWidth = 2.4.dp,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            DownloadStatus.COMPLETED -> IconButton(onClick = onDownloadRemote) {
+                                Icon(Icons.Rounded.CheckCircle, "Saved in Vault", tint = Color(0xFF34D399))
+                            }
+                            else -> IconButton(onClick = { onDownloadRemote(); interactionTick++ }) {
+                                Icon(Icons.Rounded.Download, "Download to Vault", tint = accentColor)
+                            }
                         }
                     }
                     IconButton(onClick = onEnterPip) {
-                        Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "Picture-in-Picture", tint = Color.White)
+                        Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = PlayerScrimInk)
                     }
                 }
 
@@ -791,71 +809,49 @@ private fun PlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(36.dp)
                 ) {
                     IconButton(
-                        onClick = {
-                            triggerDoubleTapSeek(false)
-                            interactionTick++
-                        },
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x66000000))
+                        onClick = { triggerDoubleTapSeek(false); interactionTick++ },
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color(0x66000000))
                     ) {
-                        Icon(Icons.Rounded.Replay10, contentDescription = "Rewind", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.Replay10, "Rewind", tint = PlayerScrimInk, modifier = Modifier.size(30.dp))
                     }
-
                     IconButton(
                         onClick = {
                             if (player.isPlaying) player.pause() else player.play()
                             interactionTick++
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         },
-                        modifier = Modifier
-                            .size(74.dp)
-                            .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.92f))
+                        modifier = Modifier.size(74.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.94f))
                     ) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color(0xFF04070D),
+                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (isPlaying) "Pause" else "Play",
+                            tint = onAccent,
                             modifier = Modifier.size(40.dp)
                         )
                     }
-
                     IconButton(
-                        onClick = {
-                            triggerDoubleTapSeek(true)
-                            interactionTick++
-                        },
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x66000000))
+                        onClick = { triggerDoubleTapSeek(true); interactionTick++ },
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color(0x66000000))
                     ) {
-                        Icon(Icons.Rounded.Forward10, contentDescription = "Forward", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.Forward10, "Forward", tint = PlayerScrimInk, modifier = Modifier.size(30.dp))
                     }
                 }
 
-                // Bottom Gradient & Controls
+                // Bottom Bar
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))
-                        )
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = FormatUtils.formatDuration(
+                            FormatUtils.formatDuration(
                                 if (isSeekingSlider) (sliderValue * duration).toLong() else currentPos
                             ),
-                            color = Color.White,
+                            color = PlayerScrimInk,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -879,58 +875,45 @@ private fun PlayerScreen(
                             colors = SliderDefaults.colors(
                                 thumbColor = accentColor,
                                 activeTrackColor = accentColor,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                inactiveTrackColor = PlayerScrimInk.copy(alpha = 0.25f)
                             ),
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = FormatUtils.formatDuration(duration),
-                            color = Color.White.copy(alpha = 0.8f),
+                            FormatUtils.formatDuration(duration),
+                            color = PlayerScrimInk.copy(alpha = 0.8f),
                             fontSize = 12.sp
                         )
                     }
 
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Lock Screen
-                        ControlPillButton(
-                            icon = Icons.Rounded.LockOpen,
-                            label = "Lock",
-                            onClick = {
-                                isLocked = true
-                                controlsVisible = true
-                                interactionTick++
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                        )
-
-                        // Speed Picker
+                        ControlPillButton(Icons.Rounded.LockOpen, "Lock") {
+                            isLocked = true
+                            controlsVisible = true
+                            interactionTick++
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
                         Box {
-                            ControlPillButton(
-                                icon = Icons.Rounded.Speed,
-                                label = "${playbackSpeed}x",
-                                onClick = {
-                                    speedMenuOpen = true
-                                    interactionTick++
-                                }
-                            )
+                            ControlPillButton(Icons.Rounded.Speed, "${playbackSpeed}x") {
+                                speedMenuOpen = true
+                                interactionTick++
+                            }
                             DropdownMenu(
                                 expanded = speedMenuOpen,
                                 onDismissRequest = { speedMenuOpen = false },
-                                modifier = Modifier.background(Color(0xFF141B29))
+                                modifier = Modifier.background(Color(0xFF141822))
                             ) {
                                 listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(
                                                 "${spd}x",
-                                                color = if (spd == playbackSpeed) accentColor else Color.White,
+                                                color = if (spd == playbackSpeed) accentColor else PlayerScrimInk,
                                                 fontWeight = if (spd == playbackSpeed) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
@@ -944,28 +927,14 @@ private fun PlayerScreen(
                                 }
                             }
                         }
-
-                        // Aspect Ratio Cycle
-                        ControlPillButton(
-                            icon = Icons.Rounded.AspectRatio,
-                            label = aspectMode.label,
-                            onClick = {
-                                val next = AspectMode.entries[(aspectMode.ordinal + 1) % AspectMode.entries.size]
-                                aspectMode = next
-                                interactionTick++
-                            }
-                        )
-
-                        // Manual Orientation Toggle (works even with system Auto-Rotate OFF)
-                        ControlPillButton(
-                            icon = Icons.Rounded.ScreenRotation,
-                            label = "Rotate",
-                            accent = accentColor,
-                            onClick = {
-                                onToggleOrientation()
-                                interactionTick++
-                            }
-                        )
+                        ControlPillButton(Icons.Rounded.AspectRatio, aspectMode.label) {
+                            aspectMode = AspectMode.entries[(aspectMode.ordinal + 1) % AspectMode.entries.size]
+                            interactionTick++
+                        }
+                        ControlPillButton(Icons.Rounded.ScreenRotation, "Rotate", accent = accentColor) {
+                            onToggleOrientation()
+                            interactionTick++
+                        }
                     }
                 }
             }
@@ -975,21 +944,14 @@ private fun PlayerScreen(
     if (subtitlesSheetOpen) {
         ModalBottomSheet(
             onDismissRequest = { subtitlesSheetOpen = false },
-            containerColor = Color(0xFF121826),
-            contentColor = Color.White
+            containerColor = Color(0xFF12141C),
+            contentColor = PlayerScrimInk
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .navigationBarsPadding()
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).navigationBarsPadding()
             ) {
-                Text(
-                    "Subtitles",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
+                Text("Subtitles", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PlayerScrimInk)
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1003,14 +965,9 @@ private fun PlayerScreen(
                                 .build()
                             subtitlesSheetOpen = false
                         }
-                        .padding(vertical = 12.dp, horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 12.dp, horizontal = 8.dp)
                 ) {
-                    Text(
-                        "Off",
-                        color = if (!subtitlesEnabled) accentColor else Color.White,
-                        fontWeight = if (!subtitlesEnabled) FontWeight.Bold else FontWeight.Normal
-                    )
+                    Text("Off", color = if (!subtitlesEnabled) accentColor else PlayerScrimInk)
                 }
                 subtitleOptions.forEachIndexed { idx, opt ->
                     Row(
@@ -1025,21 +982,14 @@ private fun PlayerScreen(
                                     player.trackSelectionParameters = player.trackSelectionParameters
                                         .buildUpon()
                                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                        .setOverrideForType(
-                                            TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex)
-                                        )
+                                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, opt.trackIndex))
                                         .build()
                                 }
                                 subtitlesSheetOpen = false
                             }
-                            .padding(vertical = 12.dp, horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(vertical = 12.dp, horizontal = 8.dp)
                     ) {
-                        Text(
-                            opt.label,
-                            color = if (subtitlesEnabled && selectedSubtitleIndex == idx) accentColor else Color.White,
-                            fontWeight = if (subtitlesEnabled && selectedSubtitleIndex == idx) FontWeight.Bold else FontWeight.Normal
-                        )
+                        Text(opt.label, color = if (subtitlesEnabled && selectedSubtitleIndex == idx) accentColor else PlayerScrimInk)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -1052,19 +1002,19 @@ private fun PlayerScreen(
 private fun ControlPillButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    accent: Color = Color.White,
+    accent: Color = PlayerScrimInk,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.12f))
+            .background(PlayerScrimInk.copy(alpha = 0.12f))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(18.dp))
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Icon(icon, label, tint = accent, modifier = Modifier.size(18.dp))
+        Text(label, color = PlayerScrimInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }

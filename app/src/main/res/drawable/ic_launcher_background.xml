@@ -5,49 +5,22 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M0,0h108v108h-108z">
+
+    <!-- Deep obsidian squircle base (#050507) -->
+    <path android:pathData="M0,0h108v108h-108z" android:fillColor="#050507" />
+
+    <!-- Subtle inner radial metallic depth (#141418 -> #050507) -->
+    <path android:pathData="M54,54m-54,0a54,54 0,1 1,108 0a54,54 0,1 1,-108 0">
         <aapt:attr name="android:fillColor">
-            <gradient
-                android:startX="0"
-                android:startY="0"
-                android:endX="108"
-                android:endY="108"
-                android:type="linear">
-                <item android:offset="0" android:color="#0A0E1A" />
-                <item android:offset="0.55" android:color="#10182D" />
-                <item android:offset="1" android:color="#192347" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:pathData="M54,54m-48,0a48,48 0,1 1,96 0a48,48 0,1 1,-96 0">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:centerX="32"
-                android:centerY="28"
-                android:gradientRadius="68"
+            <radialGradient
+                android:centerX="50"
+                android:centerY="42"
+                android:gradientRadius="62"
                 android:type="radial">
-                <item android:offset="0" android:color="#3338BDF8" />
-                <item android:offset="0.6" android:color="#1A818CF8" />
-                <item android:offset="1" android:color="#000A0E1A" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:pathData="M18,78 Q38,62 58,76 T94,64"
-        android:strokeWidth="2.5"
-        android:strokeAlpha="0.16"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:startX="18"
-                android:startY="72"
-                android:endX="94"
-                android:endY="72"
-                android:type="linear">
-                <item android:offset="0" android:color="#38BDF8" />
-                <item android:offset="1" android:color="#C084FC" />
-            </gradient>
+                <item android:offset="0.0" android:color="#1E1F26" />
+                <item android:offset="0.45" android:color="#141418" />
+                <item android:offset="1.0" android:color="#050507" />
+            </radialGradient>
         </aapt:attr>
     </path>
 </vector>

@@ -155,7 +155,7 @@ fun BookmarksScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(ext.surfaceElevated)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
                             .border(1.dp, ext.borderSubtle, RoundedCornerShape(14.dp))
                             .clickable { onOpenUrl(bm.url); onBack() }
                             .padding(12.dp),
@@ -176,7 +176,7 @@ fun BookmarksScreen(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(bm.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(bm.title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${bm.folder} • ${bm.url}",
                                 style = MaterialTheme.typography.labelSmall,

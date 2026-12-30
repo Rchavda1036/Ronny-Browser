@@ -1,5 +1,8 @@
 package com.ronnyapps.ronnybrowser.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,21 +23,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,36 +44,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
 import com.ronnyapps.ronnybrowser.data.local.BookmarkEntity
 import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
 
+/**
+ * Minimal, flagship Chrome / Aloha-style Start Page:
+ * 1. Centered crisp Ronny Browser vector logo + wordmark
+ * 2. Sleek elevated borderless Search Pill
+ * 3. Clean 4-column Speed Dial with real high-res website favicons via Coil (monochrome letter fallback offline)
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomePage(
     isIncognito: Boolean,
     speedDial: List<BookmarkEntity>,
-    adBlockEnabled: Boolean,
     onFocusSearch: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onOpenVault: () -> Unit,
-    onOpenBookmarks: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenNewPrivateTab: () -> Unit,
     onSaveBookmark: (id: Long, title: String, url: String, folder: String, isSpeedDial: Boolean) -> Unit,
     onDeleteBookmark: (BookmarkEntity) -> Unit
 ) {
     val ext = LocalRonnyColors.current
     val accent = if (isIncognito) ext.incognitoAccent else ext.accentPrimary
     val bgBase = if (isIncognito) ext.incognitoBg else MaterialTheme.colorScheme.background
+    val onBg = if (isIncognito) ext.onIncognitoBg else MaterialTheme.colorScheme.onBackground
+    val cardBg = if (isIncognito) ext.incognitoSurface else MaterialTheme.colorScheme.surfaceContainer
 
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -83,15 +86,6 @@ fun HomePage(
         modifier = Modifier
             .fillMaxSize()
             .background(bgBase)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        accent.copy(alpha = if (ext.isAmoled) 0.10f else 0.14f),
-                        Color.Transparent
-                    ),
-                    radius = 900f
-                )
-            )
     ) {
         val columns = when {
             maxWidth >= 900.dp -> 6
@@ -102,190 +96,130 @@ fun HomePage(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(top = 36.dp, bottom = 120.dp),
+                .padding(horizontal = 24.dp),
+            contentPadding = PaddingValues(top = 64.dp, bottom = 128.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item {
                 Column(
-                    modifier = Modifier.widthIn(max = 680.dp),
+                    modifier = Modifier.widthIn(max = 600.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    RonnyBrandBadge(
-                        size = 72.dp,
-                        primaryColor = ext.accentPrimary,
-                        secondaryColor = ext.accentSecondary,
-                        isIncognito = isIncognito
-                    )
-                    Spacer(Modifier.height(14.dp))
+                    RonnyBrandBadge(size = 76.dp)
+                    Spacer(Modifier.height(16.dp))
                     Text(
-                        text = if (isIncognito) "Private Browsing" else "Ronny Browser",
+                        text = if (isIncognito) "Private Mode" else "Ronny Browser",
                         style = MaterialTheme.typography.headlineMedium,
+                        color = onBg,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            if (isIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isIncognito) {
-                                "No history • Cookies wiped on close"
-                            } else {
-                                if (adBlockEnabled) "Ad-Free • Zero Telemetry • Private Vault" else "Offline-First • Zero Telemetry"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                    if (isIncognito) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(accent.copy(alpha = 0.14f))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.VisibilityOff, null, tint = accent, modifier = Modifier.size(14.dp))
+                            Text(
+                                "History & cookies wiped on close",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent
+                            )
+                        }
                     }
 
-                    Spacer(Modifier.height(26.dp))
+                    Spacer(Modifier.height(30.dp))
 
-                    // Prominent Google Search Bar
-                    Row(
+                    // Sleek elevated borderless Search Pill
+                    Surface(
+                        color = cardBg,
+                        shape = RoundedCornerShape(28.dp),
+                        tonalElevation = 2.dp,
+                        shadowElevation = if (ext.isDark) 0.dp else 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
                             .clip(RoundedCornerShape(28.dp))
-                            .background(ext.surfaceElevated)
-                            .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(28.dp))
                             .clickable(onClick = onFocusSearch)
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = "Search Google",
-                            tint = accent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "Search Google or type URL...",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = "Search Google",
+                                tint = accent,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "Search Google or type URL",
+                                color = onBg.copy(alpha = 0.56f),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(38.dp))
 
-                    // Quick Action Pills
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        QuickPill(Icons.Rounded.Lock, "Vault", accent, Modifier.weight(1f), onOpenVault)
-                        QuickPill(Icons.Rounded.Bookmark, "Bookmarks", accent, Modifier.weight(1f), onOpenBookmarks)
-                        QuickPill(Icons.Rounded.History, "History", accent, Modifier.weight(1f), onOpenHistory)
-                        QuickPill(Icons.Rounded.VisibilityOff, "Private", ext.incognitoAccent, Modifier.weight(1f), onOpenNewPrivateTab)
-                    }
-
-                    Spacer(Modifier.height(28.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "Speed Dial",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Long-press to edit",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-
-                    // Adaptive Grid of Speed Dial Bookmarks + Add Button
+                    // Minimal 4-column Speed Dial with real high-res favicons
                     val tiles: List<BookmarkEntity?> = speedDial + listOf(null)
                     val rows = tiles.chunked(columns)
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         rows.forEach { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 rowItems.forEach { bm ->
                                     if (bm != null) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .combinedClickable(
-                                                    onClick = { onOpenUrl(bm.url) },
-                                                    onLongClick = { editingBookmark = bm }
-                                                )
-                                                .padding(vertical = 6.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(54.dp)
-                                                    .clip(RoundedCornerShape(16.dp))
-                                                    .background(Color(bm.faviconColor).copy(alpha = 0.16f))
-                                                    .border(
-                                                        1.dp,
-                                                        Color(bm.faviconColor).copy(alpha = 0.35f),
-                                                        RoundedCornerShape(16.dp)
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = bm.title.take(1).uppercase(),
-                                                    color = Color(bm.faviconColor),
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 21.sp
-                                                )
-                                            }
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(
-                                                text = bm.title,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center
-                                            )
-                                        }
+                                        SpeedDialTile(
+                                            bookmark = bm,
+                                            cardBg = cardBg,
+                                            onBg = onBg,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onOpenUrl(bm.url) },
+                                            onLongClick = { editingBookmark = bm }
+                                        )
                                     } else {
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .clip(RoundedCornerShape(16.dp))
                                                 .clickable { showAddDialog = true }
-                                                .padding(vertical = 6.dp),
+                                                .padding(vertical = 4.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(54.dp)
+                                                    .size(56.dp)
                                                     .clip(RoundedCornerShape(16.dp))
-                                                    .background(ext.surfacePill)
+                                                    .background(cardBg)
                                                     .border(1.dp, ext.borderSubtle, RoundedCornerShape(16.dp)),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
                                                     Icons.Rounded.Add,
                                                     contentDescription = "Add Shortcut",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    tint = onBg.copy(alpha = 0.65f),
                                                     modifier = Modifier.size(24.dp)
                                                 )
                                             }
-                                            Spacer(Modifier.height(6.dp))
+                                            Spacer(Modifier.height(7.dp))
                                             Text(
                                                 text = "Add",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = onBg.copy(alpha = 0.72f),
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -329,41 +263,86 @@ fun HomePage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QuickPill(
-    icon: ImageVector,
-    label: String,
-    accent: Color,
+private fun SpeedDialTile(
+    bookmark: BookmarkEntity,
+    cardBg: androidx.compose.ui.graphics.Color,
+    onBg: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
+    val host = remember(bookmark.url) { SmartUrlUtils.extractHost(bookmark.url) }
+    val faviconUrl = remember(host) {
+        if (host.isNotBlank()) "https://www.google.com/s2/favicons?sz=128&domain=$host" else ""
+    }
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dial_scale"
+    )
     val ext = LocalRonnyColors.current
+
     Column(
         modifier = modifier
+            .scale(scale)
             .clip(RoundedCornerShape(16.dp))
-            .background(ext.surfaceElevated)
-            .border(1.dp, ext.borderSubtle, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.14f)),
+                .size(56.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(cardBg)
+                .border(1.dp, ext.borderSubtle, RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(16.dp))
+            if (faviconUrl.isNotBlank()) {
+                SubcomposeAsyncImage(
+                    model = faviconUrl,
+                    contentDescription = bookmark.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                    loading = {
+                        MonochromeLetterFallback(bookmark.title, onBg)
+                    },
+                    error = {
+                        MonochromeLetterFallback(bookmark.title, onBg)
+                    }
+                )
+            } else {
+                MonochromeLetterFallback(bookmark.title, onBg)
+            }
         }
+        Spacer(Modifier.height(7.dp))
         Text(
-            label,
+            text = bookmark.title,
             style = MaterialTheme.typography.labelSmall,
+            color = onBg.copy(alpha = 0.88f),
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
+}
+
+@Composable
+private fun MonochromeLetterFallback(title: String, ink: androidx.compose.ui.graphics.Color) {
+    Text(
+        text = title.trim().take(1).uppercase().ifBlank { "•" },
+        color = ink.copy(alpha = 0.85f),
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp
+    )
 }
 
 @Composable
@@ -412,7 +391,7 @@ fun BookmarkEditDialog(
                     modifier = Modifier.clickable { isSpeedDial = !isSpeedDial }
                 ) {
                     Checkbox(checked = isSpeedDial, onCheckedChange = { isSpeedDial = it })
-                    Text("Pin to Speed Dial Home", style = MaterialTheme.typography.bodyMedium)
+                    Text("Pin to Speed Dial", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         },

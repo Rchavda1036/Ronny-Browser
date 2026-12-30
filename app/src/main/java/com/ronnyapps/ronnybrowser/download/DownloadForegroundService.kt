@@ -1,14 +1,18 @@
 package com.ronnyapps.ronnybrowser.download
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.ronnyapps.ronnybrowser.MainActivity
 import com.ronnyapps.ronnybrowser.R
@@ -23,15 +27,22 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-class DownloadService : Service() {
+/**
+ * Bulletproof Foreground Service (START_STICKY, dataSync) keeping direct HTTP range & HLS
+ * downloads running uninterrupted when leaving a tab, closing WebView, switching apps, or locking the screen.
+ */
+class DownloadForegroundService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observerJob: Job? = null
     private lateinit var notificationManager: NotificationManager
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     companion object {
         const val CHANNEL_ID = "ronny_downloads"
         const val NOTIFICATION_ID = 4101
+        const val ACTION_START_QUEUE = "com.ronnyapps.ronnybrowser.action.START_QUEUE"
         const val ACTION_PAUSE_ALL = "com.ronnyapps.ronnybrowser.action.PAUSE_ALL"
     }
 
@@ -51,7 +62,7 @@ class DownloadService : Service() {
 
         val initialNotification = buildNotification(
             title = "Ronny Browser",
-            text = "Preparing download...",
+            text = "Preparing background download...",
             progress = 0,
             indeterminate = true,
             discreet = false
@@ -67,9 +78,15 @@ class DownloadService : Service() {
             startForeground(NOTIFICATION_ID, initialNotification)
         }
 
+        acquireLocks()
+
+        // Immediately schedule any queued downloads persisted in Room DB
+        serviceScope.launch {
+            app.downloadEngine.scheduleNext()
+        }
+
         if (observerJob == null) {
-            observerJob = scope.launch {
-                app.downloadEngine.scheduleNext()
+            observerJob = serviceScope.launch {
                 combine(
                     app.downloadEngine.allDownloads,
                     app.settingsRepository.settingsFlow
@@ -103,7 +120,11 @@ class DownloadService : Service() {
                         "$avgProgress% complete"
                     } else {
                         val speedLabel = if (totalSpeed > 0) " • ${FormatUtils.formatSpeed(totalSpeed)}" else ""
-                        val phase = if (primary?.downloadStatus == DownloadStatus.MERGING) "Merging into Vault" else "$avgProgress%"
+                        val phase = if (primary?.downloadStatus == DownloadStatus.MERGING) {
+                            "Assembling into Vault"
+                        } else {
+                            "$avgProgress%"
+                        }
                         "$phase$speedLabel"
                     }
 
@@ -113,14 +134,53 @@ class DownloadService : Service() {
                             title = title,
                             text = text,
                             progress = avgProgress,
-                            indeterminate = primary?.downloadStatus == DownloadStatus.MERGING || (avgProgress == 0 && totalSpeed == 0L),
+                            indeterminate = primary?.downloadStatus == DownloadStatus.MERGING ||
+                                (avgProgress == 0 && totalSpeed == 0L),
                             discreet = discreet
                         )
                     )
                 }
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireLocks() {
+        runCatching {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RonnyBrowser:DownloadWakeLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                // Bounded safety timeout: 30 minutes per active session
+                wakeLock?.acquire(30L * 60L * 1000L)
+            }
+        }
+        runCatching {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "RonnyBrowser:DownloadWifiLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
@@ -132,12 +192,14 @@ class DownloadService : Service() {
     private fun stopSelfCleanly() {
         observerJob?.cancel()
         observerJob = null
+        releaseLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        scope.cancel()
+        releaseLocks()
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -175,7 +237,7 @@ class DownloadService : Service() {
         val pauseIntent = PendingIntent.getService(
             this,
             1,
-            Intent(this, DownloadService::class.java).apply { action = ACTION_PAUSE_ALL },
+            Intent(this, DownloadForegroundService::class.java).apply { action = ACTION_PAUSE_ALL },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 

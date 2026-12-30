@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -57,6 +56,7 @@ import com.ronnyapps.ronnybrowser.browser.BrowserTabState
 import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
 import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
 import java.io.File
 
 @Composable
@@ -76,11 +76,15 @@ fun TabSwitcherOverlay(
     val privateTabs = remember(tabs) { tabs.filter { it.isIncognito } }
     val displayed = if (showIncognito) privateTabs else normalTabs
     val accent = if (showIncognito) ext.incognitoAccent else ext.accentPrimary
+    val onAccent = remember(accent) { contrastInkFor(accent) }
+    val bg = if (showIncognito) ext.incognitoBg else MaterialTheme.colorScheme.background
+    val cardBg = if (showIncognito) ext.incognitoSurface else MaterialTheme.colorScheme.surfaceContainer
+    val onBg = if (showIncognito) ext.onIncognitoBg else MaterialTheme.colorScheme.onBackground
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (showIncognito) ext.incognitoBg else MaterialTheme.colorScheme.background)
+            .background(bg)
     ) {
         val gridCols = when {
             maxWidth >= 900.dp -> 4
@@ -93,7 +97,6 @@ fun TabSwitcherOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Segmented Normal / Private Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -104,7 +107,7 @@ fun TabSwitcherOverlay(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
-                        .background(ext.surfacePill)
+                        .background(cardBg)
                         .border(1.dp, ext.borderSubtle, RoundedCornerShape(24.dp))
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -113,48 +116,49 @@ fun TabSwitcherOverlay(
                         label = "Tabs (${normalTabs.size})",
                         selected = !showIncognito,
                         accent = ext.accentPrimary,
+                        inactiveInk = onBg.copy(alpha = 0.65f),
                         onClick = { showIncognito = false }
                     )
                     SegmentTabButton(
                         label = "Private (${privateTabs.size})",
                         selected = showIncognito,
                         accent = ext.incognitoAccent,
+                        inactiveInk = onBg.copy(alpha = 0.65f),
                         icon = Icons.Rounded.VisibilityOff,
                         onClick = { showIncognito = true }
                     )
                 }
 
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Done")
+                    Icon(Icons.Rounded.Close, "Done", tint = onBg)
                 }
             }
 
             if (displayed.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                         Icon(
                             if (showIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Language,
                             contentDescription = null,
-                            tint = accent.copy(alpha = 0.7f),
+                            tint = accent.copy(alpha = 0.72f),
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
                             if (showIncognito) "No Private Tabs Open" else "No Tabs Open",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = onBg
                         )
                         if (showIncognito) {
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 "Private tabs never save history and wipe cookies on close",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = onBg.copy(alpha = 0.62f)
                             )
                         }
                     }
@@ -174,7 +178,7 @@ fun TabSwitcherOverlay(
                                 .fillMaxWidth()
                                 .aspectRatio(0.76f)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(ext.surfaceElevated)
+                                .background(cardBg)
                                 .border(
                                     width = if (isActive) 2.dp else 1.dp,
                                     color = if (isActive) accent else ext.borderSubtle,
@@ -185,11 +189,10 @@ fun TabSwitcherOverlay(
                                     onDismiss()
                                 }
                         ) {
-                            // Card header
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(if (isActive) accent.copy(alpha = 0.14f) else ext.surfacePill)
+                                    .background(if (isActive) accent.copy(alpha = 0.14f) else onBg.copy(alpha = 0.04f))
                                     .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -204,6 +207,7 @@ fun TabSwitcherOverlay(
                                     text = tab.title.ifBlank { "New Tab" },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
+                                    color = onBg,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -212,20 +216,12 @@ fun TabSwitcherOverlay(
                                     onClick = { onCloseTab(tab.id) },
                                     modifier = Modifier.size(28.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = "Close tab",
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Icon(Icons.Rounded.Close, "Close tab", tint = onBg.copy(alpha = 0.72f), modifier = Modifier.size(16.dp))
                                 }
                             }
 
-                            // Card preview
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.background),
+                                modifier = Modifier.weight(1f).fillMaxWidth().background(bg),
                                 contentAlignment = Alignment.Center
                             ) {
                                 val thumbFile = tab.thumbnailPath?.let { File(it) }
@@ -241,18 +237,13 @@ fun TabSwitcherOverlay(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier.padding(12.dp)
                                     ) {
-                                        RonnyBrandBadge(
-                                            size = 44.dp,
-                                            primaryColor = ext.accentPrimary,
-                                            secondaryColor = ext.accentSecondary,
-                                            isIncognito = tab.isIncognito
-                                        )
+                                        RonnyBrandBadge(size = 44.dp)
                                         Spacer(Modifier.height(8.dp))
                                         Text(
                                             text = if (SmartUrlUtils.isHomeUrl(tab.url)) "Start Page"
                                             else SmartUrlUtils.extractDisplayUrl(tab.url),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = onBg.copy(alpha = 0.62f),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -264,15 +255,10 @@ fun TabSwitcherOverlay(
                 }
             }
 
-            // Bottom Actions Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, ext.surfaceElevated.copy(alpha = 0.96f))
-                        )
-                    )
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, cardBg.copy(alpha = 0.96f))))
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -283,9 +269,9 @@ fun TabSwitcherOverlay(
                     enabled = displayed.isNotEmpty(),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.DeleteSweep, null, tint = onBg, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (showIncognito) "Wipe All" else "Close All")
+                    Text(if (showIncognito) "Wipe All" else "Close All", color = onBg)
                 }
 
                 Button(
@@ -293,23 +279,17 @@ fun TabSwitcherOverlay(
                         onNewTab(showIncognito)
                         onDismiss()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = Color(0xFF060B15)
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         if (showIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Add,
-                        contentDescription = null,
+                        null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (showIncognito) "New Private Tab" else "New Tab",
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(if (showIncognito) "New Private Tab" else "New Tab", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -321,31 +301,27 @@ private fun SegmentTabButton(
     label: String,
     selected: Boolean,
     accent: Color,
+    inactiveInk: Color,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (selected) accent.copy(alpha = 0.2f) else Color.Transparent)
+            .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (icon != null) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp)
-            )
+            Icon(icon, null, tint = if (selected) accent else inactiveInk, modifier = Modifier.size(15.dp))
         }
         Text(
-            text = label,
+            label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (selected) accent else inactiveInk
         )
     }
 }

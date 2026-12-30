@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -29,7 +28,6 @@ import com.ronnyapps.ronnybrowser.data.local.BookmarkEntity
 import com.ronnyapps.ronnybrowser.data.local.TabEntity
 import com.ronnyapps.ronnybrowser.data.repository.BrowserSettings
 import com.ronnyapps.ronnybrowser.data.repository.OmniboxSuggestion
-import com.ronnyapps.ronnybrowser.data.repository.ThemeMode
 import com.ronnyapps.ronnybrowser.media.DetectedMedia
 import com.ronnyapps.ronnybrowser.media.MediaKind
 import com.ronnyapps.ronnybrowser.media.MediaSniffer
@@ -62,7 +60,7 @@ data class BrowserTabState(
     val blockedCount: Int = 0,
     val detectedMedia: List<DetectedMedia> = emptyList(),
     val drmDetectedOnPage: Boolean = false,
-    val mediaBarDismissed: Boolean = false,
+    val vaultPromptDismissedForUrl: String = "",
     val thumbnailPath: String? = null,
     val lastAccessedAt: Long = System.currentTimeMillis()
 )
@@ -103,14 +101,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _tabs = MutableStateFlow<List<BrowserTabState>>(emptyList())
     val tabs: StateFlow<List<BrowserTabState>> = _tabs.asStateFlow()
 
-    private val _activeTabId = MutableStateFlow<String>("")
+    private val _activeTabId = MutableStateFlow("")
     val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
 
     private val _suggestions = MutableStateFlow<List<OmniboxSuggestion>>(emptyList())
     val suggestions: StateFlow<List<OmniboxSuggestion>> = _suggestions.asStateFlow()
 
-    private val _bottomBarVisible = MutableStateFlow(true)
-    val bottomBarVisible: StateFlow<Boolean> = _bottomBarVisible.asStateFlow()
+    // Controls smooth auto-hide of BOTH top address bar and bottom 5-button bar on scroll
+    private val _barsVisible = MutableStateFlow(true)
+    val barsVisible: StateFlow<Boolean> = _barsVisible.asStateFlow()
 
     private val _findState = MutableStateFlow(FindInPageState())
     val findState: StateFlow<FindInPageState> = _findState.asStateFlow()
@@ -119,11 +118,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val fullscreenCustomView: StateFlow<View?> = _fullscreenCustomView.asStateFlow()
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
+    // Triggered directly when the user taps the inline video controller's top-right Download button
+    private val _openDownloadSheetTick = MutableStateFlow(0)
+    val openDownloadSheetTick: StateFlow<Int> = _openDownloadSheetTick.asStateFlow()
+
     private val webViews = ConcurrentHashMap<String, WebView>()
     private val tabMediaDedup = ConcurrentHashMap<String, MutableSet<String>>()
+    private val lastSafeSearchRewrite = ConcurrentHashMap<String, String>()
     private val incognitoVisitedHosts = ConcurrentHashMap.newKeySet<String>()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var lastScrollY = 0
     private var defaultMobileUa: String = ""
 
     private val desktopUserAgent =
@@ -165,17 +168,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun getOrCreateWebView(tabId: String): WebView {
         webViews[tabId]?.let { return it }
-        val tab = _tabs.value.firstOrNull { it.id == tabId }
-            ?: BrowserTabState(id = tabId)
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: BrowserTabState(id = tabId)
         val wv = createConfiguredWebView(tab)
         webViews[tabId] = wv
         if (!SmartUrlUtils.isHomeUrl(tab.url)) {
-            wv.loadUrl(tab.url)
+            val safeUrl = maybeRewriteGoogleSafeSearch(tabId, tab.url) ?: tab.url
+            wv.loadUrl(safeUrl)
         }
         return wv
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     private fun createConfiguredWebView(tab: BrowserTabState): WebView {
         val wv = WebView(app).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -206,7 +210,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 javaScriptCanOpenWindowsAutomatically = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 cacheMode = if (tab.isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-                @Suppress("DEPRECATION")
                 saveFormData = !tab.isIncognito
                 userAgentString = if (tab.isDesktopMode) desktopUserAgent else defaultMobileUa
             }
@@ -216,11 +219,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             cookieManager.setAcceptThirdPartyCookies(this, !tab.isIncognito)
 
             applyForceDarkToWebView(this, this@BrowserViewModel.settings.value)
-
-            addJavascriptInterface(
-                MediaJsBridge(tab.id),
-                "RonnyMediaBridge"
-            )
+            addJavascriptInterface(MediaJsBridge(tab.id), "RonnyMediaBridge")
 
             setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
                 if (_activeTabId.value == tab.id) {
@@ -236,22 +235,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
                 if (_activeTabId.value != tab.id) return@setOnScrollChangeListener
                 if (!this@BrowserViewModel.settings.value.bottomBarAutoHide) {
-                    _bottomBarVisible.value = true
+                    _barsVisible.value = true
                     return@setOnScrollChangeListener
                 }
                 val dy = scrollY - oldScrollY
-                if (scrollY < 48 || dy < -18) {
-                    _bottomBarVisible.value = true
-                } else if (dy > 24 && scrollY > 120) {
-                    _bottomBarVisible.value = false
+                if (scrollY < 48 || dy < -16) {
+                    _barsVisible.value = true
+                } else if (dy > 26 && scrollY > 110) {
+                    _barsVisible.value = false
                 }
-                lastScrollY = scrollY
             }
 
             webViewClient = createWebViewClient(tab.id, tab.isIncognito)
             webChromeClient = createWebChromeClient(tab.id)
         }
         return wv
+    }
+
+    private fun maybeRewriteGoogleSafeSearch(tabId: String, url: String): String? {
+        if (!settings.value.keepGoogleSafeSearchOff) return null
+        val rewritten = SmartUrlUtils.rewriteGoogleSafeSearchOff(url) ?: return null
+        // Loop guard: never rewrite the exact same target URL twice in a row
+        if (lastSafeSearchRewrite[tabId] == rewritten) return null
+        lastSafeSearchRewrite[tabId] = rewritten
+        return rewritten
     }
 
     private fun createWebViewClient(tabId: String, isIncognito: Boolean): WebViewClient {
@@ -262,10 +269,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString() ?: return null
                 val tabSnapshot = _tabs.value.firstOrNull { it.id == tabId }
-                val pageUrl = tabSnapshot?.url ?: ""
+                val pageUrl = tabSnapshot?.url.orEmpty()
                 val curSettings = this@BrowserViewModel.settings.value
 
-                // 1) Ad & tracker blocker (global + per-site whitelist)
                 if (curSettings.adBlockEnabled &&
                     !adBlocker.isSiteWhitelisted(pageUrl, curSettings.adBlockWhitelistedHosts) &&
                     adBlocker.shouldBlock(reqUrl, pageUrl, request.isForMainFrame)
@@ -276,7 +282,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     return adBlocker.emptyResponse()
                 }
 
-                // 2) Network-layer media sniffer (non-blocking)
                 if (!request.isForMainFrame) {
                     val mimeHint = request.requestHeaders["Accept"]
                     val ua = if (tabSnapshot?.isDesktopMode == true) desktopUserAgent else defaultMobileUa
@@ -292,7 +297,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         recordDetectedMedia(tabId, candidate)
                     }
                 }
-
                 return super.shouldInterceptRequest(view, request)
             }
 
@@ -307,6 +311,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (scheme == "http" || scheme == "https") {
                     val curSettings = this@BrowserViewModel.settings.value
                     val tabSnapshot = _tabs.value.firstOrNull { it.id == tabId }
+
+                    if (request.isForMainFrame) {
+                        val rewritten = maybeRewriteGoogleSafeSearch(tabId, url)
+                        if (rewritten != null) {
+                            view?.loadUrl(rewritten)
+                            return true
+                        }
+                    }
+
                     if (curSettings.adBlockEnabled &&
                         !request.isForMainFrame &&
                         !adBlocker.isSiteWhitelisted(tabSnapshot?.url, curSettings.adBlockWhitelistedHosts) &&
@@ -316,7 +329,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         return true
                     }
 
-                    // Optional auto-open native player for direct video URLs
                     if (curSettings.autoOpenNativePlayer && request.hasGesture()) {
                         val classified = MediaSniffer.classifyUrl(url)
                         if (classified != null && classified.first != MediaKind.AUDIO_DIRECT) {
@@ -353,6 +365,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val safeUrl = url.orEmpty()
+                // Fallback rewrite if navigation entered Google Search without shouldOverrideUrlLoading
+                val rewritten = maybeRewriteGoogleSafeSearch(tabId, safeUrl)
+                if (rewritten != null) {
+                    view?.stopLoading()
+                    view?.loadUrl(rewritten)
+                    return
+                }
                 if (isIncognito && safeUrl.startsWith("http")) {
                     val host = SmartUrlUtils.extractHost(safeUrl)
                     if (host.isNotBlank()) incognitoVisitedHosts.add(host)
@@ -362,21 +381,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         url = safeUrl.ifBlank { it.url },
                         isLoading = true,
-                        progress = 8,
+                        progress = 10,
                         blockedCount = 0,
                         detectedMedia = emptyList(),
                         drmDetectedOnPage = false,
-                        mediaBarDismissed = false,
+                        vaultPromptDismissedForUrl = "",
                         canGoBack = view?.canGoBack() ?: false,
                         canGoForward = view?.canGoForward() ?: false
                     )
                 }
-                _bottomBarVisible.value = true
+                _barsVisible.value = true
                 view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val safeUrl = url.orEmpty()
+                if (safeUrl.contains("safe=off", ignoreCase = true)) {
+                    lastSafeSearchRewrite.remove(tabId)
+                }
                 val title = view?.title.orEmpty().ifBlank { SmartUrlUtils.extractDisplayUrl(safeUrl) }
                 updateTab(tabId) {
                     it.copy(
@@ -388,7 +410,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         canGoForward = view?.canGoForward() ?: false
                     )
                 }
-
                 view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
                 view?.let { applyForceDarkCssIfNeeded(it, this@BrowserViewModel.settings.value) }
 
@@ -416,7 +437,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         canGoForward = view?.canGoForward() ?: false
                     )
                 }
-                if (newProgress in 40..90) {
+                if (newProgress in 40..95) {
                     view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
                 }
             }
@@ -435,7 +456,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ): Boolean {
                 val curSettings = this@BrowserViewModel.settings.value
                 val tab = _tabs.value.firstOrNull { it.id == tabId }
-                // Block non-user-gesture ad popups cleanly
                 if (!isUserGesture && curSettings.adBlockEnabled &&
                     !adBlocker.isSiteWhitelisted(tab?.url, curSettings.adBlockWhitelistedHosts)
                 ) {
@@ -472,10 +492,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private inner class MediaJsBridge(private val tabId: String) {
         @JavascriptInterface
         fun onMediaFound(payloadJson: String) {
-            try {
-                val obj = JSONObject(payloadJson)
-                val url = obj.optString("url")
-                if (url.isBlank()) return
+            handleMediaPayload(tabId, payloadJson, openSheetAfter = false)
+        }
+
+        @JavascriptInterface
+        fun onRequestDownload(payloadJson: String) {
+            handleMediaPayload(tabId, payloadJson, openSheetAfter = true)
+            mainHandler.post {
+                if (_activeTabId.value == tabId) {
+                    _openDownloadSheetTick.value += 1
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onDrmDetected(keySystem: String) {
+            mainHandler.post {
+                updateTab(tabId) { it.copy(drmDetectedOnPage = true) }
+            }
+        }
+    }
+
+    private fun handleMediaPayload(tabId: String, payloadJson: String, openSheetAfter: Boolean) {
+        try {
+            val obj = JSONObject(payloadJson)
+            val url = obj.optString("url")
+            if (url.isNotBlank()) {
                 val kindHint = obj.optString("kind", "video")
                 val pageTitle = obj.optString("title")
                 val poster = obj.optString("poster").takeIf { it.isNotBlank() }
@@ -499,18 +541,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     width = width,
                     height = height,
                     isDrm = drm
-                ) ?: return
-                recordDetectedMedia(tabId, candidate)
-            } catch (_: Exception) {
-                // Ignore malformed JS payloads
+                )
+                if (candidate != null) {
+                    recordDetectedMedia(tabId, candidate)
+                }
             }
+        } catch (_: Exception) {
+            // Ignore malformed JS payloads gracefully
         }
-
-        @JavascriptInterface
-        fun onDrmDetected(keySystem: String) {
-            mainHandler.post {
-                updateTab(tabId) { it.copy(drmDetectedOnPage = true) }
-            }
+        if (openSheetAfter) {
+            // Still opens the sheet even if the stream was captured via network layer (e.g. blob MSE backed by .m3u8)
         }
     }
 
@@ -522,7 +562,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         mainHandler.post {
             updateTab(tabId) { tab ->
                 val merged = (tab.detectedMedia + candidate).distinctBy { MediaSniffer.canonicalKey(it.url) }
-                // Prefer HLS/DASH/higher-res videos first
                 val sorted = merged.sortedWith(
                     compareByDescending<DetectedMedia> { it.kind == MediaKind.HLS }
                         .thenByDescending { it.height }
@@ -533,18 +572,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun dismissMediaBar(tabId: String) {
-        updateTab(tabId) { it.copy(mediaBarDismissed = true) }
-    }
-
-    fun showMediaBar(tabId: String) {
-        updateTab(tabId) { it.copy(mediaBarDismissed = false) }
+    fun dismissVaultPromptForCurrentPage() {
+        val tab = getActiveTab() ?: return
+        updateTab(tab.id) { it.copy(vaultPromptDismissedForUrl = it.url) }
     }
 
     fun seekFullscreenWebVideo(deltaSeconds: Int) {
-        val activeId = _activeTabId.value
-        val wv = webViews[activeId] ?: return
-        wv.evaluateJavascript(MediaSnifferScript.seekActiveVideoJs(deltaSeconds), null)
+        webViews[_activeTabId.value]?.evaluateJavascript(MediaSnifferScript.seekActiveVideoJs(deltaSeconds), null)
+    }
+
+    fun queryFullscreenVideoProgress(onResult: (currentMs: Long, durationMs: Long) -> Unit) {
+        val wv = webViews[_activeTabId.value] ?: return
+        wv.evaluateJavascript(MediaSnifferScript.queryActiveVideoProgressJs()) { raw ->
+            val cleaned = raw?.trim('"').orEmpty()
+            val parts = cleaned.split('|')
+            if (parts.size == 2) {
+                val cur = parts[0].toLongOrNull() ?: 0L
+                val dur = parts[1].toLongOrNull() ?: 0L
+                onResult(cur, dur)
+            }
+        }
     }
 
     fun exitFullscreenCustomView() {
@@ -554,19 +601,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun navigate(rawInput: String, tabId: String = _activeTabId.value) {
-        val resolved = SmartUrlUtils.resolveInput(rawInput, settings.value.searchEngineUrl)
+        val resolved = SmartUrlUtils.resolveInput(
+            rawInput = rawInput,
+            searchEngineBase = settings.value.searchEngineUrl,
+            safeSearchOff = settings.value.keepGoogleSafeSearchOff
+        )
         tabMediaDedup[tabId]?.clear()
+        lastSafeSearchRewrite.remove(tabId)
         updateTab(tabId) {
             it.copy(
                 url = resolved,
                 title = if (SmartUrlUtils.isHomeUrl(resolved)) "New Tab" else SmartUrlUtils.extractDisplayUrl(resolved),
                 detectedMedia = emptyList(),
                 drmDetectedOnPage = false,
-                mediaBarDismissed = false,
+                vaultPromptDismissedForUrl = "",
                 blockedCount = 0
             )
         }
-        _bottomBarVisible.value = true
+        _barsVisible.value = true
         if (!SmartUrlUtils.isHomeUrl(resolved)) {
             val wv = getOrCreateWebView(tabId)
             wv.loadUrl(resolved)
@@ -576,8 +628,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun goHome() {
-        val home = settings.value.homePageUrl
-        navigate(home)
+        navigate(settings.value.homePageUrl)
     }
 
     fun goBack(): Boolean {
@@ -599,9 +650,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun goForward() {
         val active = getActiveTab() ?: return
-        val wv = webViews[active.id]
-        if (wv != null && wv.canGoForward()) {
-            wv.goForward()
+        webViews[active.id]?.let { wv ->
+            if (wv.canGoForward()) wv.goForward()
         }
     }
 
@@ -625,9 +675,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         updateTab(active.id) { it.copy(isDesktopMode = next) }
         webViews[active.id]?.let { wv ->
             wv.settings.userAgentString = if (next) desktopUserAgent else defaultMobileUa
-            if (!SmartUrlUtils.isHomeUrl(active.url)) {
-                wv.reload()
-            }
+            if (!SmartUrlUtils.isHomeUrl(active.url)) wv.reload()
         }
     }
 
@@ -660,7 +708,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         isIncognito: Boolean = false,
         switchToIt: Boolean = true
     ): BrowserTabState {
-        val resolved = if (url == SmartUrlUtils.HOME_URL) url else SmartUrlUtils.resolveInput(url, settings.value.searchEngineUrl)
+        val resolved = if (url == SmartUrlUtils.HOME_URL) url else SmartUrlUtils.resolveInput(
+            rawInput = url,
+            searchEngineBase = settings.value.searchEngineUrl,
+            safeSearchOff = settings.value.keepGoogleSafeSearchOff
+        )
         val tab = BrowserTabState(
             title = if (isIncognito) "Private Tab" else "New Tab",
             url = resolved,
@@ -669,7 +721,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _tabs.update { it + tab }
         if (switchToIt) {
             _activeTabId.value = tab.id
-            _bottomBarVisible.value = true
+            _barsVisible.value = true
         }
         if (!SmartUrlUtils.isHomeUrl(resolved)) {
             val wv = getOrCreateWebView(tab.id)
@@ -685,9 +737,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             webViews[prev.id]?.let { captureTabThumbnail(prev.id, it) }
         }
         _activeTabId.value = tabId
-        _bottomBarVisible.value = true
+        _barsVisible.value = true
         updateTab(tabId) { it.copy(lastAccessedAt = System.currentTimeMillis()) }
         persistTabsAsync()
+    }
+
+    fun switchAdjacentTab(delta: Int): Boolean {
+        val list = _tabs.value
+        if (list.size <= 1) return false
+        val idx = list.indexOfFirst { it.id == _activeTabId.value }
+        if (idx == -1) return false
+        val nextIdx = (idx + delta).coerceIn(0, list.lastIndex)
+        if (nextIdx == idx) return false
+        switchToTab(list[nextIdx].id)
+        return true
     }
 
     fun closeTab(tabId: String) {
@@ -710,7 +773,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 _activeTabId.value = (sameType ?: remaining.last()).id
             }
         }
-
         if (wasIncognito && remaining.none { it.isIncognito }) {
             wipeIncognitoData()
         }
@@ -743,6 +805,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private fun destroyWebView(tabId: String) {
         tabMediaDedup.remove(tabId)
+        lastSafeSearchRewrite.remove(tabId)
         webViews.remove(tabId)?.let { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.stopLoading()
@@ -753,11 +816,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /**
-     * Best-effort WebView privacy cleanup when Private/Incognito tabs close.
-     * Clears WebView cache, form data, and expires cookies for hosts visited in private mode
-     * that aren't open in any normal tab.
-     */
     private fun wipeIncognitoData() {
         val normalHosts = _tabs.value
             .filter { !it.isIncognito }
@@ -784,9 +842,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearAllBrowserData(clearHistory: Boolean, clearCacheAndCookies: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            if (clearHistory) {
-                browserRepo.clearAllHistory()
-            }
+            if (clearHistory) browserRepo.clearAllHistory()
         }
         if (clearCacheAndCookies) {
             mainHandler.post {
@@ -815,10 +871,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _suggestions.value = emptyList()
     }
 
-    fun setBottomBarVisible(visible: Boolean) {
-        _bottomBarVisible.value = visible
-    }
-
     fun saveBookmark(id: Long = 0, title: String, url: String, folder: String, isSpeedDial: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             browserRepo.saveBookmark(id, title, url, folder, isSpeedDial)
@@ -836,23 +888,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (SmartUrlUtils.isHomeUrl(active.url)) return
         viewModelScope.launch(Dispatchers.IO) {
             val existing = browserRepo.getBookmarkByUrl(active.url)
-            if (existing != null) {
-                browserRepo.deleteBookmark(existing)
-            } else {
-                browserRepo.saveBookmark(
-                    title = active.title,
-                    url = active.url,
-                    folder = "Favorites",
-                    isSpeedDial = false
-                )
-            }
+            if (existing != null) browserRepo.deleteBookmark(existing)
+            else browserRepo.saveBookmark(
+                title = active.title,
+                url = active.url,
+                folder = "Favorites",
+                isSpeedDial = false
+            )
         }
     }
 
     private fun updateTab(tabId: String, transform: (BrowserTabState) -> BrowserTabState) {
-        _tabs.update { list ->
-            list.map { if (it.id == tabId) transform(it) else it }
-        }
+        _tabs.update { list -> list.map { if (it.id == tabId) transform(it) else it } }
     }
 
     private fun persistTabsAsync() {
@@ -906,19 +953,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun isDarkModeActive(s: BrowserSettings): Boolean {
-        return when (s.themeMode) {
-            ThemeMode.DARK, ThemeMode.AMOLED -> true
-            ThemeMode.LIGHT -> false
-            ThemeMode.SYSTEM -> {
-                val mask = app.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
-                mask == android.content.res.Configuration.UI_MODE_NIGHT_YES
-            }
-        }
-    }
-
     private fun applyForceDarkToWebView(wv: WebView, s: BrowserSettings) {
-        val wantDark = s.forceDarkWebpages && isDarkModeActive(s)
+        val wantDark = s.forceDarkWebpages && s.themeId.isDark
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, wantDark)
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
@@ -931,9 +967,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun applyForceDarkCssIfNeeded(wv: WebView, s: BrowserSettings) {
-        val wantDark = s.forceDarkWebpages && isDarkModeActive(s)
-        val hasNativeAlgorithmic = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
-        if (!hasNativeAlgorithmic) {
+        val wantDark = s.forceDarkWebpages && s.themeId.isDark
+        val hasNative = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
+        if (!hasNative) {
             wv.evaluateJavascript(
                 if (wantDark) MediaSnifferScript.FORCE_DARK_CSS_JS else MediaSnifferScript.REMOVE_FORCE_DARK_CSS_JS,
                 null

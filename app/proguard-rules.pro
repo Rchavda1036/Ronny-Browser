@@ -1,4 +1,4 @@
-# Keep JavascriptInterface methods for Media Sniffer bridge
+# Keep JavascriptInterface methods for Media Sniffer & Inline Player bridge
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
@@ -10,11 +10,14 @@
 -keep class * extends androidx.room.RoomDatabase { *; }
 -dontwarn androidx.room.paging.**
 
-# Keep Data models & Media3
+# Keep Data models, Media3, Security & Biometric
 -keep class com.ronnyapps.ronnybrowser.media.** { *; }
 -keep class com.ronnyapps.ronnybrowser.download.** { *; }
+-keep class com.ronnyapps.ronnybrowser.security.** { *; }
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
+-dontwarn org.jspecify.**
+-keep class androidx.biometric.** { *; }
 
 # OkHttp
 -dontwarn okhttp3.**

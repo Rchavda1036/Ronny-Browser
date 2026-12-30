@@ -19,8 +19,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -28,6 +26,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,12 +39,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -53,9 +55,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -69,8 +70,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -86,13 +87,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -108,25 +109,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import com.ronnyapps.ronnybrowser.R
 import com.ronnyapps.ronnybrowser.browser.BrowserViewModel
 import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
+import com.ronnyapps.ronnybrowser.data.local.BookmarkEntity
+import com.ronnyapps.ronnybrowser.data.local.DownloadStatus
+import com.ronnyapps.ronnybrowser.data.repository.AppThemeId
+import com.ronnyapps.ronnybrowser.data.repository.OmniboxSuggestion
+import com.ronnyapps.ronnybrowser.data.repository.PasscodeScope
+import com.ronnyapps.ronnybrowser.media.MediaKind
 import com.ronnyapps.ronnybrowser.player.PlayerActivity
 import com.ronnyapps.ronnybrowser.player.WebFullscreenOverlay
 import com.ronnyapps.ronnybrowser.ui.components.MediaDownloadSheet
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
 import kotlinx.coroutines.launch
 
 private enum class AppOverlayScreen {
@@ -162,24 +175,32 @@ fun BrowserScreen(
     val history by viewModel.history.collectAsState()
     val vaultFolders by viewModel.vaultFolders.collectAsState()
     val suggestions by viewModel.suggestions.collectAsState()
-    val bottomBarVisible by viewModel.bottomBarVisible.collectAsState()
+    val barsVisible by viewModel.barsVisible.collectAsState()
     val findState by viewModel.findState.collectAsState()
     val fullscreenView by viewModel.fullscreenCustomView.collectAsState()
     val downloadAgg by viewModel.downloadEngine.aggregateProgress.collectAsState()
+    val allDownloads by viewModel.downloadEngine.allDownloads.collectAsState()
+    val openSheetTick by viewModel.openDownloadSheetTick.collectAsState()
 
     var currentScreen by remember { mutableStateOf(AppOverlayScreen.BROWSER) }
     var vaultInitialQueue by remember { mutableStateOf(false) }
+    var vaultUnlocked by remember { mutableStateOf(false) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var omniboxInput by remember { mutableStateOf("") }
-    var overflowMenuOpen by remember { mutableStateOf(false) }
+    var ronnySheetOpen by remember { mutableStateOf(false) }
+    var quickThemeSheetOpen by remember { mutableStateOf(false) }
     var mediaSheetOpen by remember { mutableStateOf(false) }
-    var mediaPillCollapsed by remember { mutableStateOf(false) }
     var showBookmarkEditor by remember { mutableStateOf(false) }
 
     val activeUrl = activeTab?.url ?: SmartUrlUtils.HOME_URL
     val isHome = SmartUrlUtils.isHomeUrl(activeUrl)
     val isIncognito = activeTab?.isIncognito == true
     val accent = if (isIncognito) ext.incognitoAccent else ext.accentPrimary
+    val onAccent = remember(accent) { contrastInkFor(accent) }
+    val chromeBg = if (isIncognito) ext.incognitoBg else MaterialTheme.colorScheme.surface
+    val chromeInk = if (isIncognito) ext.onIncognitoBg else MaterialTheme.colorScheme.onSurface
+    val pillBg = if (isIncognito) ext.incognitoSurface else MaterialTheme.colorScheme.surfaceContainerHigh
+
     val isBookmarked = remember(bookmarks, activeUrl) {
         !isHome && bookmarks.any { it.url == activeUrl }
     }
@@ -187,6 +208,10 @@ fun BrowserScreen(
     val siteAdBlockEnabled = remember(settings, activeHost) {
         settings.adBlockEnabled && (activeHost.isBlank() || activeHost !in settings.adBlockWhitelistedHosts)
     }
+    val nonDrmMedia = remember(activeTab?.detectedMedia) {
+        activeTab?.detectedMedia?.filter { !it.isDrmProtected }.orEmpty()
+    }
+    val hasDetectedMedia = !isHome && nonDrmMedia.isNotEmpty()
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -205,16 +230,24 @@ fun BrowserScreen(
         }
     }
 
+    fun openVaultScreen(showQueue: Boolean) {
+        vaultInitialQueue = showQueue
+        vaultUnlocked = false
+        currentScreen = AppOverlayScreen.VAULT
+    }
+
     LaunchedEffect(openVaultTrigger) {
         if (openVaultTrigger) {
-            vaultInitialQueue = downloadAgg.activeCount > 0
-            currentScreen = AppOverlayScreen.VAULT
+            openVaultScreen(downloadAgg.activeCount > 0)
             onConsumeVaultTrigger()
         }
     }
 
-    LaunchedEffect(activeTab?.id, activeTab?.detectedMedia?.size) {
-        mediaPillCollapsed = false
+    // Inline on-page video Download button opens the Vault Download Sheet directly
+    LaunchedEffect(openSheetTick) {
+        if (openSheetTick > 0) {
+            mediaSheetOpen = true
+        }
     }
 
     BackHandler(enabled = true) {
@@ -225,12 +258,14 @@ fun BrowserScreen(
                 viewModel.clearSuggestions()
             }
             mediaSheetOpen -> mediaSheetOpen = false
-            overflowMenuOpen -> overflowMenuOpen = false
+            quickThemeSheetOpen -> quickThemeSheetOpen = false
+            ronnySheetOpen -> ronnySheetOpen = false
             findState.active -> viewModel.toggleFindInPage(false)
-            currentScreen != AppOverlayScreen.BROWSER -> currentScreen = AppOverlayScreen.BROWSER
-            else -> {
-                viewModel.goBack()
+            currentScreen != AppOverlayScreen.BROWSER -> {
+                if (currentScreen == AppOverlayScreen.VAULT) vaultUnlocked = false
+                currentScreen = AppOverlayScreen.BROWSER
             }
+            else -> viewModel.goBack()
         }
     }
 
@@ -247,11 +282,45 @@ fun BrowserScreen(
                 onDismiss = { currentScreen = AppOverlayScreen.BROWSER }
             )
 
-            AppOverlayScreen.VAULT -> VaultDownloadsScreen(
-                showPublicDownloadsInMenus = settings.showPublicDownloadsInMenus,
-                initialTabQueue = vaultInitialQueue,
-                onBack = { currentScreen = AppOverlayScreen.BROWSER }
-            )
+            AppOverlayScreen.VAULT -> {
+                val needsVaultPin = settings.passcodeEnabled &&
+                    settings.passcodeScope == PasscodeScope.VAULT_ONLY &&
+                    settings.passcodeHashHex.isNotBlank() &&
+                    !vaultUnlocked
+
+                if (needsVaultPin) {
+                    PasscodeScreen(
+                        mode = PasscodeMode.UNLOCK,
+                        title = "Private Vault",
+                        subtitle = "Enter your 4-digit passcode to access your Vault",
+                        saltBase64 = settings.passcodeSaltBase64,
+                        expectedHashHex = settings.passcodeHashHex,
+                        biometricEnabled = settings.biometricUnlockEnabled,
+                        onUnlocked = { vaultUnlocked = true },
+                        onCancel = { currentScreen = AppOverlayScreen.BROWSER }
+                    )
+                } else {
+                    val activePagePromptMedia = if (!isHome &&
+                        nonDrmMedia.isNotEmpty() &&
+                        activeTab?.vaultPromptDismissedForUrl != activeUrl
+                    ) {
+                        nonDrmMedia.firstOrNull()
+                    } else null
+
+                    VaultDownloadsScreen(
+                        showPublicDownloadsInMenus = settings.showPublicDownloadsInMenus,
+                        initialTabQueue = vaultInitialQueue,
+                        currentPageMedia = activePagePromptMedia,
+                        currentPageMediaCount = nonDrmMedia.size,
+                        onDownloadCurrentPageMedia = { mediaSheetOpen = true },
+                        onDismissCurrentPageMedia = { viewModel.dismissVaultPromptForCurrentPage() },
+                        onBack = {
+                            vaultUnlocked = false
+                            currentScreen = AppOverlayScreen.BROWSER
+                        }
+                    )
+                }
+            }
 
             AppOverlayScreen.BOOKMARKS -> BookmarksScreen(
                 bookmarks = bookmarks,
@@ -266,7 +335,7 @@ fun BrowserScreen(
                 history = history,
                 onBack = { currentScreen = AppOverlayScreen.BROWSER },
                 onOpenUrl = { viewModel.navigate(it) },
-                onDeleteItem = { viewModel.browserRepo.let { repo -> scope.launch { repo.deleteHistoryEntry(it) } } },
+                onDeleteItem = { entry -> scope.launch { viewModel.browserRepo.deleteHistoryEntry(entry) } },
                 onClearAll = { clearCache -> viewModel.clearAllBrowserData(true, clearCache) }
             )
 
@@ -284,62 +353,52 @@ fun BrowserScreen(
                 ) {
                     val isTablet = maxWidth >= 600.dp
 
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // Top Omnibox / Tablet Integrated Toolbar
-                        if (!isHome || isTablet || isIncognito) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(if (isIncognito) ext.incognitoBg else MaterialTheme.colorScheme.surface)
-                                    .statusBarsPadding()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Auto-Hiding Top Address Bar (visible on web pages or tablet)
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = (!isHome || isTablet) && barsVisible,
+                                enter = slideInVertically(
+                                    initialOffsetY = { -it },
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                ) + fadeIn(),
+                                exit = slideOutVertically(
+                                    targetOffsetY = { -it },
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                ) + fadeOut()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        .background(chromeBg)
+                                        .statusBarsPadding()
                                 ) {
-                                    if (isTablet) {
-                                        IconButton(
-                                            onClick = { viewModel.goBack() },
-                                            enabled = activeTab?.canGoBack == true || !isHome
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.goForward() },
-                                            enabled = activeTab?.canGoForward == true
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward")
-                                        }
-                                        IconButton(onClick = { viewModel.goHome() }) {
-                                            Icon(Icons.Rounded.Home, "Home")
-                                        }
-                                    }
-
-                                    // Omnibox Pill
                                     Row(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp)
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .background(ext.surfacePill)
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (isIncognito) accent.copy(alpha = 0.4f) else ext.borderSubtle,
-                                                shape = RoundedCornerShape(22.dp)
-                                            )
-                                            .clickable {
-                                                omniboxInput = if (isHome) "" else activeUrl
-                                                omniboxFocused = true
-                                                viewModel.querySuggestions(omniboxInput)
-                                            }
-                                            .padding(horizontal = 12.dp),
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        // Shield / Lock / Incognito indicator
-                                        Box(contentAlignment = Alignment.Center) {
+                                        // Elevated Omnibox Pill
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(pillBg)
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (isIncognito) accent.copy(alpha = 0.35f) else ext.borderSubtle,
+                                                    shape = RoundedCornerShape(22.dp)
+                                                )
+                                                .clickable {
+                                                    omniboxInput = if (isHome) "" else activeUrl
+                                                    omniboxFocused = true
+                                                    viewModel.querySuggestions(omniboxInput)
+                                                }
+                                                .padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Icon(
                                                 imageVector = when {
                                                     isIncognito -> Icons.Rounded.VisibilityOff
@@ -348,401 +407,269 @@ fun BrowserScreen(
                                                     else -> Icons.Rounded.Search
                                                 },
                                                 contentDescription = null,
-                                                tint = if (siteAdBlockEnabled || isIncognito) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
+                                                tint = if (siteAdBlockEnabled || isIncognito) accent else chromeInk.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(17.dp)
                                             )
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = if (isHome) "Search Google or enter URL"
-                                            else SmartUrlUtils.extractDisplayUrl(activeUrl).ifBlank { activeUrl },
-                                            color = if (isHome) MaterialTheme.colorScheme.onSurfaceVariant
-                                            else MaterialTheme.colorScheme.onSurface,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (isHome) FontWeight.Normal else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if ((activeTab?.blockedCount ?: 0) > 0 && siteAdBlockEnabled) {
+                                            Spacer(Modifier.width(8.dp))
                                             Text(
-                                                "${activeTab?.blockedCount}",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = accent,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(accent.copy(alpha = 0.16f))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                text = if (isHome) "Search Google or type URL"
+                                                else SmartUrlUtils.extractDisplayUrl(activeUrl).ifBlank { activeUrl },
+                                                color = if (isHome) chromeInk.copy(alpha = 0.56f) else chromeInk,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (isHome) FontWeight.Normal else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
                                             )
-                                            Spacer(Modifier.width(4.dp))
-                                        }
-                                        if (!isHome) {
-                                            IconButton(
-                                                onClick = {
-                                                    viewModel.toggleBookmarkForActiveTab()
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                },
-                                                modifier = Modifier.size(30.dp)
-                                            ) {
-                                                Icon(
-                                                    if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                    contentDescription = "Bookmark",
-                                                    tint = if (isBookmarked) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(19.dp)
+                                            if ((activeTab?.blockedCount ?: 0) > 0 && siteAdBlockEnabled) {
+                                                Text(
+                                                    "${activeTab?.blockedCount}",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = accent,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(accent.copy(alpha = 0.14f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
+                                                Spacer(Modifier.width(2.dp))
                                             }
-                                            IconButton(
-                                                onClick = { viewModel.reloadOrStop() },
-                                                modifier = Modifier.size(30.dp)
-                                            ) {
-                                                Icon(
-                                                    if (activeTab?.isLoading == true) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                                                    contentDescription = "Reload",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (isTablet) {
-                                        TabsBadgeButton(
-                                            count = tabs.size,
-                                            accent = accent,
-                                            onClick = { currentScreen = AppOverlayScreen.TABS }
-                                        )
-                                        VaultProgressButton(
-                                            activeCount = downloadAgg.activeCount,
-                                            progress = downloadAgg.averageProgress,
-                                            accent = accent,
-                                            onClick = {
-                                                vaultInitialQueue = downloadAgg.activeCount > 0
-                                                currentScreen = AppOverlayScreen.VAULT
-                                            }
-                                        )
-                                        IconButton(onClick = { overflowMenuOpen = true }) {
-                                            Icon(Icons.Rounded.MoreVert, "Menu")
-                                        }
-                                    }
-                                }
-
-                                // Smooth Progress Bar
-                                if (activeTab?.isLoading == true) {
-                                    LinearProgressIndicator(
-                                        progress = { (activeTab.progress / 100f).coerceIn(0.05f, 1f) },
-                                        color = accent,
-                                        trackColor = Color.Transparent,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(2.5.dp)
-                                    )
-                                }
-
-                                // Find in Page slide-down bar
-                                AnimatedVisibility(visible = findState.active) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(ext.surfaceElevated)
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.FindInPage, null, tint = accent, modifier = Modifier.size(18.dp))
-                                        BasicTextField(
-                                            value = findState.query,
-                                            onValueChange = { viewModel.updateFindQuery(it) },
-                                            singleLine = true,
-                                            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
-                                            cursorBrush = SolidColor(accent),
-                                            decorationBox = { inner ->
-                                                if (findState.query.isEmpty()) {
-                                                    Text("Find in page...", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                                            if (!isHome) {
+                                                IconButton(
+                                                    onClick = {
+                                                        viewModel.toggleBookmarkForActiveTab()
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                        contentDescription = "Bookmark",
+                                                        tint = if (isBookmarked) Color(0xFFF59E0B) else chromeInk.copy(alpha = 0.65f),
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
                                                 }
-                                                inner()
-                                            },
-                                            modifier = Modifier.weight(1f)
+                                                IconButton(
+                                                    onClick = { viewModel.reloadOrStop() },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (activeTab?.isLoading == true) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                                                        contentDescription = "Reload",
+                                                        tint = chromeInk.copy(alpha = 0.72f),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Thin 2.dp animated loading progress bar integrated along omnibox edge
+                                    if (activeTab?.isLoading == true) {
+                                        val animProg by animateFloatAsState(
+                                            targetValue = (activeTab.progress / 100f).coerceIn(0.05f, 1f),
+                                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            label = "load_bar"
                                         )
-                                        if (findState.query.isNotEmpty()) {
-                                            Text(
-                                                "${findState.activeMatchIndex}/${findState.totalMatches}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        LinearProgressIndicator(
+                                            progress = { animProg },
+                                            color = accent,
+                                            trackColor = Color.Transparent,
+                                            modifier = Modifier.fillMaxWidth().height(2.dp)
+                                        )
+                                    }
+
+                                    // Find in Page slide-down bar
+                                    AnimatedVisibility(visible = findState.active) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.FindInPage, null, tint = accent, modifier = Modifier.size(18.dp))
+                                            BasicTextField(
+                                                value = findState.query,
+                                                onValueChange = { viewModel.updateFindQuery(it) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
+                                                cursorBrush = SolidColor(accent),
+                                                decorationBox = { inner ->
+                                                    if (findState.query.isEmpty()) {
+                                                        Text("Find in page...", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                                                    }
+                                                    inner()
+                                                },
+                                                modifier = Modifier.weight(1f)
                                             )
+                                            if (findState.query.isNotEmpty()) {
+                                                Text(
+                                                    "${findState.activeMatchIndex}/${findState.totalMatches}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(onClick = { viewModel.findNext(false) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.KeyboardArrowUp, "Previous", tint = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                            IconButton(onClick = { viewModel.findNext(true) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.KeyboardArrowDown, "Next", tint = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                            IconButton(onClick = { viewModel.toggleFindInPage(false) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.Close, "Close", tint = MaterialTheme.colorScheme.onSurface)
+                                            }
                                         }
-                                        IconButton(onClick = { viewModel.findNext(false) }, modifier = Modifier.size(30.dp)) {
-                                            Icon(Icons.Rounded.KeyboardArrowUp, "Previous")
-                                        }
-                                        IconButton(onClick = { viewModel.findNext(true) }, modifier = Modifier.size(30.dp)) {
-                                            Icon(Icons.Rounded.KeyboardArrowDown, "Next")
-                                        }
-                                        IconButton(onClick = { viewModel.toggleFindInPage(false) }, modifier = Modifier.size(30.dp)) {
-                                            Icon(Icons.Rounded.Close, "Close")
-                                        }
+                                    }
+                                }
+                            }
+
+                            // Main Content: Minimal Home Page OR Live WebView (NO floating video pill!)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .then(if (isHome && !isTablet) Modifier.statusBarsPadding() else Modifier)
+                            ) {
+                                AnimatedContent(
+                                    targetState = Triple(activeTab?.id.orEmpty(), isHome, isIncognito),
+                                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                    label = "browser_content"
+                                ) { (tabId, home, incognito) ->
+                                    if (home || tabId.isBlank()) {
+                                        HomePage(
+                                            isIncognito = incognito,
+                                            speedDial = speedDial,
+                                            onFocusSearch = {
+                                                omniboxInput = ""
+                                                omniboxFocused = true
+                                            },
+                                            onOpenUrl = { viewModel.navigate(it) },
+                                            onSaveBookmark = { id, t, u, f, p -> viewModel.saveBookmark(id, t, u, f, p) },
+                                            onDeleteBookmark = { viewModel.deleteBookmark(it) }
+                                        )
+                                    } else {
+                                        WebViewContainerWithRefresh(
+                                            tabId = tabId,
+                                            isLoading = activeTab?.isLoading == true,
+                                            accentArgb = accent.toArgb(),
+                                            surfaceArgb = MaterialTheme.colorScheme.surfaceContainer.toArgb(),
+                                            viewModel = viewModel
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Content Area: Home Page OR Live WebView with Pull-to-Refresh
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .then(if (isHome && !isTablet && !isIncognito) Modifier.statusBarsPadding() else Modifier)
+                        // Exact 5-Button Bottom Navigation Bar (NO Download button, NO 3-dot icon!)
+                        // Supports horizontal swipe to switch between open tabs smoothly.
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = barsVisible,
+                            enter = slideInVertically(
+                                initialOffsetY = { it },
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ),
+                            exit = slideOutVertically(
+                                targetOffsetY = { it },
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ),
+                            modifier = Modifier.align(Alignment.BottomCenter)
                         ) {
-                            AnimatedContent(
-                                targetState = Triple(activeTab?.id.orEmpty(), isHome, isIncognito),
-                                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                label = "browser_content"
-                            ) { (tabId, home, incognito) ->
-                                if (home || tabId.isBlank()) {
-                                    HomePage(
-                                        isIncognito = incognito,
-                                        speedDial = speedDial,
-                                        adBlockEnabled = settings.adBlockEnabled,
-                                        onFocusSearch = {
-                                            omniboxInput = ""
-                                            omniboxFocused = true
-                                        },
-                                        onOpenUrl = { viewModel.navigate(it) },
-                                        onOpenVault = {
-                                            vaultInitialQueue = false
-                                            currentScreen = AppOverlayScreen.VAULT
-                                        },
-                                        onOpenBookmarks = { currentScreen = AppOverlayScreen.BOOKMARKS },
-                                        onOpenHistory = { currentScreen = AppOverlayScreen.HISTORY },
-                                        onOpenNewPrivateTab = { viewModel.openNewTab(isIncognito = true) },
-                                        onSaveBookmark = { id, t, u, f, p -> viewModel.saveBookmark(id, t, u, f, p) },
-                                        onDeleteBookmark = { viewModel.deleteBookmark(it) }
-                                    )
-                                } else {
-                                    WebViewContainerWithRefresh(
-                                        tabId = tabId,
-                                        isLoading = activeTab?.isLoading == true,
-                                        viewModel = viewModel
-                                    )
-                                }
-                            }
+                            var swipeAccum by remember { mutableFloatStateOf(0f) }
+                            val navBg = chromeBg.copy(alpha = 0.96f)
 
-                            // Floating Aloha-Style Media Toolbar Pill
-                            val detected = activeTab?.detectedMedia.orEmpty()
-                            val showMediaPill = !isHome &&
-                                activeTab?.mediaBarDismissed != true &&
-                                (detected.isNotEmpty() || activeTab?.drmDetectedOnPage == true)
-
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = showMediaPill,
-                                enter = slideInVertically(
-                                    initialOffsetY = { it },
-                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
-                                ) + scaleIn(initialScale = 0.88f) + fadeIn(),
-                                exit = slideOutVertically(targetOffsetY = { it }) + scaleOut() + fadeOut(),
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(
-                                        end = 14.dp,
-                                        bottom = if (!isTablet && bottomBarVisible) 76.dp else 20.dp
-                                    )
-                            ) {
-                                val nonDrm = detected.filter { !it.isDrmProtected }
-                                if (mediaPillCollapsed) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(ext.surfaceElevated)
-                                            .border(1.5.dp, accent, CircleShape)
-                                            .clickable { mediaPillCollapsed = false },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Rounded.Download, "Show Media Bar", tint = accent, modifier = Modifier.size(22.dp))
-                                        if (nonDrm.isNotEmpty()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(4.dp)
-                                                    .size(16.dp)
-                                                    .clip(CircleShape)
-                                                    .background(accent),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    "${nonDrm.size}",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF04070E)
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(28.dp))
-                                            .background(ext.surfaceElevated.copy(alpha = 0.96f))
-                                            .border(
-                                                width = 1.2.dp,
-                                                color = if (nonDrm.isNotEmpty()) accent.copy(alpha = 0.6f) else ext.borderSubtle,
-                                                shape = RoundedCornerShape(28.dp)
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (nonDrm.isNotEmpty()) {
-                                            // Play in built-in Media3 player
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(20.dp))
-                                                    .background(ext.surfacePill)
-                                                    .clickable {
-                                                        val first = nonDrm.first()
-                                                        PlayerActivity.launch(
-                                                            context = context,
-                                                            url = first.url,
-                                                            title = first.title,
-                                                            headers = first.headers,
-                                                            pageUrl = first.pageUrl,
-                                                            isHls = first.kind == com.ronnyapps.ronnybrowser.media.MediaKind.HLS
-                                                        )
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.PlayArrow, null, tint = accent, modifier = Modifier.size(18.dp))
-                                                Text("Play", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-
-                                            // Download button with count badge
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(20.dp))
-                                                    .background(accent)
-                                                    .clickable {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        mediaSheetOpen = true
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.Download, null, tint = Color(0xFF050A14), modifier = Modifier.size(18.dp))
-                                                Text(
-                                                    if (nonDrm.size > 1) "Download (${nonDrm.size})" else "Download",
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF050A14)
-                                                )
-                                            }
-                                        } else {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.Shield, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                                Text("DRM Protected", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
-
-                                        IconButton(
-                                            onClick = {
-                                                if (nonDrm.isNotEmpty()) mediaPillCollapsed = true
-                                                else activeTab?.id?.let { viewModel.dismissMediaBar(it) }
+                                    .fillMaxWidth()
+                                    .background(navBg)
+                                    .border(0.5.dp, ext.borderSubtle, RoundedCornerShape(0.dp))
+                                    .navigationBarsPadding()
+                                    .pointerInput(tabs.size) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { swipeAccum = 0f },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                swipeAccum += dragAmount
                                             },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Close, "Collapse", modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Auto-Hiding Bottom Navigation Bar (Phones)
-                            if (!isTablet) {
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = bottomBarVisible,
-                                    enter = slideInVertically(initialOffsetY = { it }),
-                                    exit = slideOutVertically(targetOffsetY = { it }),
-                                    modifier = Modifier.align(Alignment.BottomCenter)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(
-                                                (if (isIncognito) ext.incognitoBg else MaterialTheme.colorScheme.surface)
-                                                    .copy(alpha = 0.96f)
-                                            )
-                                            .border(
-                                                width = 0.5.dp,
-                                                color = ext.borderSubtle,
-                                                shape = RoundedCornerShape(0.dp)
-                                            )
-                                            .navigationBarsPadding()
-                                            .height(58.dp)
-                                            .padding(horizontal = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceAround,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        IconButton(
-                                            onClick = { viewModel.goBack() },
-                                            enabled = activeTab?.canGoBack == true || !isHome
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = "Back",
-                                                tint = if (activeTab?.canGoBack == true || !isHome) MaterialTheme.colorScheme.onSurface
-                                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.goForward() },
-                                            enabled = activeTab?.canGoForward == true
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.ArrowForward,
-                                                contentDescription = "Forward",
-                                                tint = if (activeTab?.canGoForward == true) MaterialTheme.colorScheme.onSurface
-                                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                if (isHome) {
-                                                    omniboxInput = ""
-                                                    omniboxFocused = true
-                                                } else {
-                                                    viewModel.goHome()
+                                            onDragEnd = {
+                                                if (swipeAccum > 110f) {
+                                                    if (viewModel.switchAdjacentTab(-1)) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                } else if (swipeAccum < -110f) {
+                                                    if (viewModel.switchAdjacentTab(1)) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
                                                 }
-                                            }
-                                        ) {
-                                            Icon(
-                                                if (isHome) Icons.Rounded.Search else Icons.Rounded.Home,
-                                                contentDescription = "Home",
-                                                tint = accent
-                                            )
-                                        }
-                                        TabsBadgeButton(
-                                            count = tabs.size,
-                                            accent = accent,
-                                            onClick = { currentScreen = AppOverlayScreen.TABS }
-                                        )
-                                        VaultProgressButton(
-                                            activeCount = downloadAgg.activeCount,
-                                            progress = downloadAgg.averageProgress,
-                                            accent = accent,
-                                            onClick = {
-                                                vaultInitialQueue = downloadAgg.activeCount > 0
-                                                currentScreen = AppOverlayScreen.VAULT
+                                                swipeAccum = 0f
                                             }
                                         )
-                                        IconButton(onClick = { overflowMenuOpen = true }) {
-                                            Icon(Icons.Rounded.MoreVert, contentDescription = "Menu")
-                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                        .padding(horizontal = if (isTablet) 48.dp else 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceAround,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // 1. Back (<)
+                                    val canBack = activeTab?.canGoBack == true || !isHome
+                                    IconButton(
+                                        onClick = { viewModel.goBack() },
+                                        enabled = canBack
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Back",
+                                            tint = if (canBack) chromeInk else chromeInk.copy(alpha = 0.30f)
+                                        )
                                     }
+
+                                    // 2. Forward (>)
+                                    val canFwd = activeTab?.canGoForward == true
+                                    IconButton(
+                                        onClick = { viewModel.goForward() },
+                                        enabled = canFwd
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowForward,
+                                            contentDescription = "Forward",
+                                            tint = if (canFwd) chromeInk else chromeInk.copy(alpha = 0.30f)
+                                        )
+                                    }
+
+                                    // 3. Center Hero Ronny Button (R) with animated circular download progress ring + media-detected dot!
+                                    RonnyHeroButton(
+                                        activeDownloadCount = downloadAgg.activeCount,
+                                        downloadProgress = downloadAgg.averageProgress,
+                                        hasDetectedMedia = hasDetectedMedia,
+                                        accent = accent,
+                                        onAccent = onAccent,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            ronnySheetOpen = true
+                                        }
+                                    )
+
+                                    // 4. Home
+                                    IconButton(onClick = { viewModel.goHome() }) {
+                                        Icon(
+                                            Icons.Rounded.Home,
+                                            contentDescription = "Home",
+                                            tint = if (isHome) accent else chromeInk
+                                        )
+                                    }
+
+                                    // 5. Tabs count badge
+                                    TabsBadgeButton(
+                                        count = tabs.size,
+                                        ink = chromeInk,
+                                        accent = accent,
+                                        onClick = { currentScreen = AppOverlayScreen.TABS }
+                                    )
                                 }
                             }
                         }
@@ -751,7 +678,7 @@ fun BrowserScreen(
             }
         }
 
-        // Focused Omnibox Overlay with Google Search & Autocomplete Suggestions
+        // Focused Omnibox Search Overlay
         if (omniboxFocused) {
             OmniboxSearchOverlay(
                 initialText = omniboxInput,
@@ -772,22 +699,314 @@ fun BrowserScreen(
             )
         }
 
-        // Fullscreen WebView HTML5 Video Gesture Overlay
+        // Fullscreen HTML5 Video Gesture Overlay
         fullscreenView?.let { customView ->
-            val nonDrmMedia = activeTab?.detectedMedia?.filter { !it.isDrmProtected }.orEmpty()
+            val firstMedia = nonDrmMedia.firstOrNull()
+            val matchingDl = remember(allDownloads, firstMedia?.url) {
+                firstMedia?.let { m -> allDownloads.firstOrNull { it.sourceUrl == m.url } }
+            }
             WebFullscreenOverlay(
                 customView = customView,
                 seekIntervalSeconds = settings.seekIntervalSeconds,
                 accentColor = accent,
                 hasDownloadableMedia = nonDrmMedia.isNotEmpty(),
+                isDownloadingCurrent = matchingDl?.downloadStatus == DownloadStatus.DOWNLOADING ||
+                    matchingDl?.downloadStatus == DownloadStatus.QUEUED ||
+                    matchingDl?.downloadStatus == DownloadStatus.MERGING,
+                isSavedCurrent = matchingDl?.downloadStatus == DownloadStatus.COMPLETED,
                 onJsSeek = { delta -> viewModel.seekFullscreenWebVideo(delta) },
+                onQueryProgress = { cb -> viewModel.queryFullscreenVideoProgress(cb) },
                 onOpenDownloadSheet = { mediaSheetOpen = true },
                 onExitFullscreen = { viewModel.exitFullscreenCustomView() }
             )
         }
     }
 
-    // Aloha-style Media Download Bottom Sheet
+    // Ronny Button (R) Control Center Modal Bottom Sheet
+    if (ronnySheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { ronnySheetOpen = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .navigationBarsPadding()
+            ) {
+                // Quick Mode Toggles Row (Top)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    QuickToggleTile(
+                        icon = Icons.Rounded.Palette,
+                        label = "Theme",
+                        active = false,
+                        accent = ext.accentPrimary,
+                        onClick = {
+                            ronnySheetOpen = false
+                            quickThemeSheetOpen = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickToggleTile(
+                        icon = Icons.Rounded.VisibilityOff,
+                        label = "Private",
+                        active = isIncognito,
+                        accent = ext.incognitoAccent,
+                        onClick = {
+                            ronnySheetOpen = false
+                            viewModel.openNewTab(isIncognito = !isIncognito)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickToggleTile(
+                        icon = Icons.Rounded.DarkMode,
+                        label = "Web Dark",
+                        active = settings.forceDarkWebpages,
+                        accent = ext.accentPrimary,
+                        onClick = {
+                            scope.launch { viewModel.settingsRepo.setForceDarkWebpages(!settings.forceDarkWebpages) }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickToggleTile(
+                        icon = Icons.Rounded.Shield,
+                        label = "AdBlock",
+                        active = siteAdBlockEnabled,
+                        accent = ext.accentPrimary,
+                        onClick = {
+                            if (activeHost.isNotBlank()) {
+                                scope.launch {
+                                    viewModel.settingsRepo.toggleSiteAdBlock(activeHost)
+                                    viewModel.reloadForce()
+                                }
+                            } else {
+                                scope.launch { viewModel.settingsRepo.setAdBlockEnabled(!settings.adBlockEnabled) }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickToggleTile(
+                        icon = Icons.Rounded.DesktopWindows,
+                        label = "Desktop",
+                        active = activeTab?.isDesktopMode == true,
+                        accent = ext.accentPrimary,
+                        onClick = {
+                            viewModel.toggleDesktopSite()
+                            ronnySheetOpen = false
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = ext.borderSubtle)
+                Spacer(Modifier.height(6.dp))
+
+                // Main Menu Action List
+                MenuActionRow(
+                    icon = Icons.Rounded.FolderSpecial,
+                    label = "Downloads & Private Vault",
+                    trailingText = if (downloadAgg.activeCount > 0) {
+                        "${downloadAgg.activeCount} active • ${(downloadAgg.averageProgress * 100).toInt()}%"
+                    } else null,
+                    highlight = downloadAgg.activeCount > 0,
+                    accent = ext.accentPrimary
+                ) {
+                    ronnySheetOpen = false
+                    openVaultScreen(downloadAgg.activeCount > 0)
+                }
+
+                if (hasDetectedMedia) {
+                    MenuActionRow(
+                        icon = Icons.Rounded.Videocam,
+                        label = "Page Media (${nonDrmMedia.size})",
+                        trailingText = "Download / Play",
+                        highlight = true,
+                        accent = ext.accentPrimary
+                    ) {
+                        ronnySheetOpen = false
+                        mediaSheetOpen = true
+                    }
+                } else if (!isHome) {
+                    MenuActionRow(
+                        icon = Icons.Rounded.Videocam,
+                        label = "Page Media",
+                        trailingText = if (activeTab?.drmDetectedOnPage == true) "DRM Protected" else "None yet",
+                        highlight = false,
+                        accent = ext.accentPrimary
+                    ) {
+                        ronnySheetOpen = false
+                        mediaSheetOpen = true
+                    }
+                }
+
+                // Bookmarks + one-tap Bookmark This Page star
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MenuActionRow(
+                        icon = Icons.Rounded.Bookmark,
+                        label = "Bookmarks",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        ronnySheetOpen = false
+                        currentScreen = AppOverlayScreen.BOOKMARKS
+                    }
+                    if (!isHome) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable {
+                                    ronnySheetOpen = false
+                                    showBookmarkEditor = true
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = "Bookmark This Page",
+                                tint = if (isBookmarked) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                if (isBookmarked) "Saved" else "Save",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                MenuActionRow(icon = Icons.Rounded.History, label = "History") {
+                    ronnySheetOpen = false
+                    currentScreen = AppOverlayScreen.HISTORY
+                }
+
+                if (!isHome) {
+                    MenuActionRow(icon = Icons.Rounded.FindInPage, label = "Find in Page") {
+                        ronnySheetOpen = false
+                        viewModel.toggleFindInPage(true)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MenuActionRow(
+                            icon = Icons.Rounded.Share,
+                            label = "Share URL",
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            ronnySheetOpen = false
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, activeUrl)
+                                putExtra(Intent.EXTRA_SUBJECT, activeTab?.title)
+                            }
+                            context.startActivity(Intent.createChooser(send, "Share link"))
+                        }
+                        MenuActionRow(
+                            icon = Icons.Rounded.ContentCopy,
+                            label = "Copy URL",
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            ronnySheetOpen = false
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("URL", activeUrl))
+                            Toast.makeText(context, "Copied URL", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+
+                MenuActionRow(icon = Icons.Rounded.Settings, label = "Settings") {
+                    ronnySheetOpen = false
+                    currentScreen = AppOverlayScreen.SETTINGS
+                }
+
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+
+    // Quick 10-Theme Picker Sheet from Ronny Button
+    if (quickThemeSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { quickThemeSheetOpen = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding()
+            ) {
+                Text(
+                    "Choose Theme (10 Curated)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AppThemeId.entries.forEach { t ->
+                        val selected = settings.themeId == t
+                        Column(
+                            modifier = Modifier
+                                .width(92.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(t.surfaceContainerHex))
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) ext.accentPrimary else Color(t.outlineHex),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    scope.launch { viewModel.settingsRepo.setThemeId(t) }
+                                }
+                                .padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(t.backgroundHex))
+                                    .border(1.dp, Color(t.onBackgroundHex).copy(alpha = 0.25f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(Icons.Rounded.Check, null, tint = Color(t.onBackgroundHex), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                t.displayName,
+                                color = Color(t.onBackgroundHex),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 12.sp
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+
+    // Vault Download Sheet (opened via inline video Download button, fullscreen overlay, R sheet, or Vault prompt!)
     if (mediaSheetOpen) {
         MediaDownloadSheet(
             detectedMedia = activeTab?.detectedMedia.orEmpty(),
@@ -803,7 +1022,7 @@ fun BrowserScreen(
                     title = media.title,
                     headers = media.headers,
                     pageUrl = media.pageUrl,
-                    isHls = media.kind == com.ronnyapps.ronnybrowser.media.MediaKind.HLS
+                    isHls = media.kind == MediaKind.HLS
                 )
             },
             onStartDownload = { media, streamUrl, title, qLabel, folderId, estSize, durMs ->
@@ -818,139 +1037,15 @@ fun BrowserScreen(
                     durationMs = durMs
                 )
                 mediaSheetOpen = false
-                Toast.makeText(context, "Downloading to Private Vault", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Downloading in background to Private Vault", Toast.LENGTH_SHORT).show()
             }
         )
-    }
-
-    // Overflow Menu Bottom Sheet
-    if (overflowMenuOpen) {
-        ModalBottomSheet(
-            onDismissRequest = { overflowMenuOpen = false },
-            containerColor = ext.surfaceElevated
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .navigationBarsPadding()
-            ) {
-                // Quick action grid
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    MenuTile(Icons.Rounded.Add, "New Tab") {
-                        overflowMenuOpen = false
-                        viewModel.openNewTab(isIncognito = false)
-                    }
-                    MenuTile(Icons.Rounded.VisibilityOff, "Private") {
-                        overflowMenuOpen = false
-                        viewModel.openNewTab(isIncognito = true)
-                    }
-                    MenuTile(
-                        if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        if (isBookmarked) "Edit Star" else "Bookmark"
-                    ) {
-                        overflowMenuOpen = false
-                        if (!isHome) showBookmarkEditor = true
-                    }
-                    MenuTile(Icons.Rounded.Share, "Share") {
-                        overflowMenuOpen = false
-                        if (!isHome) {
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, activeUrl)
-                                putExtra(Intent.EXTRA_SUBJECT, activeTab?.title)
-                            }
-                            context.startActivity(Intent.createChooser(send, "Share link"))
-                        }
-                    }
-                    MenuTile(Icons.Rounded.ContentCopy, "Copy") {
-                        overflowMenuOpen = false
-                        if (!isHome) {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("URL", activeUrl))
-                            Toast.makeText(context, "Copied URL", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(color = ext.borderSubtle)
-
-                if (!isHome) {
-                    MenuToggleRow(
-                        icon = Icons.Rounded.DesktopWindows,
-                        label = "Desktop Site",
-                        checked = activeTab?.isDesktopMode == true,
-                        accent = accent,
-                        onToggle = {
-                            viewModel.toggleDesktopSite()
-                            overflowMenuOpen = false
-                        }
-                    )
-                    MenuToggleRow(
-                        icon = Icons.Rounded.Shield,
-                        label = "Ad Blocker (${activeTab?.blockedCount ?: 0} blocked)",
-                        checked = siteAdBlockEnabled,
-                        accent = accent,
-                        onToggle = {
-                            if (activeHost.isNotBlank()) {
-                                scope.launch {
-                                    viewModel.settingsRepo.toggleSiteAdBlock(activeHost)
-                                    viewModel.reloadForce()
-                                }
-                            }
-                        }
-                    )
-                }
-
-                MenuToggleRow(
-                    icon = Icons.Rounded.DarkMode,
-                    label = "Force Dark Webpages",
-                    checked = settings.forceDarkWebpages,
-                    accent = accent,
-                    onToggle = {
-                        scope.launch { viewModel.settingsRepo.setForceDarkWebpages(!settings.forceDarkWebpages) }
-                    }
-                )
-
-                HorizontalDivider(color = ext.borderSubtle)
-
-                if (!isHome) {
-                    MenuActionRow(Icons.Rounded.FindInPage, "Find in Page") {
-                        overflowMenuOpen = false
-                        viewModel.toggleFindInPage(true)
-                    }
-                }
-                MenuActionRow(Icons.Rounded.FolderSpecial, "Private Vault & Downloads") {
-                    overflowMenuOpen = false
-                    vaultInitialQueue = false
-                    currentScreen = AppOverlayScreen.VAULT
-                }
-                MenuActionRow(Icons.Rounded.Bookmark, "Bookmarks") {
-                    overflowMenuOpen = false
-                    currentScreen = AppOverlayScreen.BOOKMARKS
-                }
-                MenuActionRow(Icons.Rounded.History, "History") {
-                    overflowMenuOpen = false
-                    currentScreen = AppOverlayScreen.HISTORY
-                }
-                MenuActionRow(Icons.Rounded.Settings, "Settings") {
-                    overflowMenuOpen = false
-                    currentScreen = AppOverlayScreen.SETTINGS
-                }
-
-                Spacer(Modifier.height(14.dp))
-            }
-        }
     }
 
     if (showBookmarkEditor && activeTab != null && !isHome) {
         val existing = bookmarks.firstOrNull { it.url == activeTab.url }
         BookmarkEditDialog(
-            initial = existing ?: com.ronnyapps.ronnybrowser.data.local.BookmarkEntity(
+            initial = existing ?: BookmarkEntity(
                 title = activeTab.title,
                 url = activeTab.url,
                 folder = "Favorites",
@@ -963,12 +1058,208 @@ fun BrowserScreen(
                 Toast.makeText(context, "Bookmark saved", Toast.LENGTH_SHORT).show()
             },
             onDelete = existing?.let { ex ->
-                {
-                    viewModel.deleteBookmark(ex)
-                    showBookmarkEditor = false
-                }
+                { viewModel.deleteBookmark(ex); showBookmarkEditor = false }
             }
         )
+    }
+}
+
+@Composable
+private fun RonnyHeroButton(
+    activeDownloadCount: Int,
+    downloadProgress: Float,
+    hasDetectedMedia: Boolean,
+    accent: Color,
+    onAccent: Color,
+    onClick: () -> Unit
+) {
+    val animProgress by animateFloatAsState(
+        targetValue = downloadProgress.coerceIn(0f, 1f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "r_progress"
+    )
+
+    Box(
+        modifier = Modifier.size(54.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (activeDownloadCount > 0) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = 2.6.dp.toPx()
+                drawArc(
+                    color = accent.copy(alpha = 0.22f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(width = stroke)
+                )
+                drawArc(
+                    color = accent,
+                    startAngle = -90f,
+                    sweepAngle = (animProgress * 360f).coerceAtLeast(24f),
+                    useCenter = false,
+                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        Surface(
+            color = accent,
+            shape = CircleShape,
+            shadowElevation = 4.dp,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_ronny_r_button),
+                    contentDescription = "Ronny Control Center",
+                    tint = onAccent,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+        }
+
+        // Subtle accent corner indicator dot when downloadable media exists on the active page
+        if (hasDetectedMedia) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-3).dp, y = 3.dp)
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF10B981))
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickToggleTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(
+                    if (active) accent.copy(alpha = 0.20f)
+                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (active) accent else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                label,
+                tint = if (active) accent else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun MenuActionRow(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    trailingText: String? = null,
+    highlight: Boolean = false,
+    accent: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(
+            icon,
+            label,
+            tint = if (highlight) accent else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (highlight) accent else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailingText.isNullOrBlank()) {
+            Text(
+                trailingText,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (highlight) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (highlight) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabsBadgeButton(
+    count: Int,
+    ink: Color,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    IconButton(onClick = onClick) {
+        Box(
+            modifier = Modifier
+                .size(23.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .border(1.8.dp, accent, RoundedCornerShape(6.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (count > 99) "99" else "$count",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = ink
+            )
+        }
     }
 }
 
@@ -976,16 +1267,16 @@ fun BrowserScreen(
 private fun WebViewContainerWithRefresh(
     tabId: String,
     isLoading: Boolean,
+    accentArgb: Int,
+    surfaceArgb: Int,
     viewModel: BrowserViewModel
 ) {
     AndroidView(
         factory = { ctx ->
             SwipeRefreshLayout(ctx).apply {
-                setColorSchemeColors(0xFF38BDF8.toInt())
-                setProgressBackgroundColorSchemeColor(0xFF131B2C.toInt())
-                setOnRefreshListener {
-                    viewModel.reloadForce()
-                }
+                setColorSchemeColors(accentArgb)
+                setProgressBackgroundColorSchemeColor(surfaceArgb)
+                setOnRefreshListener { viewModel.reloadForce() }
                 val wv = viewModel.getOrCreateWebView(tabId)
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 addView(
@@ -995,13 +1286,13 @@ private fun WebViewContainerWithRefresh(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 )
-                setOnChildScrollUpCallback { _, _ ->
-                    wv.canScrollVertically(-1)
-                }
+                setOnChildScrollUpCallback { _, _ -> wv.canScrollVertically(-1) }
                 tag = tabId
             }
         },
         update = { swipe ->
+            swipe.setColorSchemeColors(accentArgb)
+            swipe.setProgressBackgroundColorSchemeColor(surfaceArgb)
             if (swipe.tag != tabId) {
                 swipe.removeAllViews()
                 val wv = viewModel.getOrCreateWebView(tabId)
@@ -1013,9 +1304,7 @@ private fun WebViewContainerWithRefresh(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 )
-                swipe.setOnChildScrollUpCallback { _, _ ->
-                    wv.canScrollVertically(-1)
-                }
+                swipe.setOnChildScrollUpCallback { _, _ -> wv.canScrollVertically(-1) }
                 swipe.tag = tabId
             }
             if (!isLoading && swipe.isRefreshing) {
@@ -1030,13 +1319,12 @@ private fun WebViewContainerWithRefresh(
 private fun OmniboxSearchOverlay(
     initialText: String,
     accent: Color,
-    suggestions: List<com.ronnyapps.ronnybrowser.data.repository.OmniboxSuggestion>,
+    suggestions: List<OmniboxSuggestion>,
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val ext = LocalRonnyColors.current
     var text by remember { mutableStateOf(initialText) }
     val focusRequester = remember { FocusRequester() }
 
@@ -1059,14 +1347,14 @@ private fun OmniboxSearchOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             IconButton(onClick = onDismiss) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close", tint = MaterialTheme.colorScheme.onBackground)
             }
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .height(46.dp)
                     .clip(RoundedCornerShape(23.dp))
-                    .background(ext.surfaceElevated)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .border(1.5.dp, accent, RoundedCornerShape(23.dp))
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1088,13 +1376,11 @@ private fun OmniboxSearchOverlay(
                         }
                         inner()
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focusRequester)
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester)
                 )
                 if (text.isNotEmpty()) {
                     IconButton(onClick = { text = ""; onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.Close, "Clear", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, "Clear", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     }
                 } else {
                     IconButton(
@@ -1126,6 +1412,7 @@ private fun OmniboxSearchOverlay(
                         Text(
                             "Search Google / Go to \"$text\"",
                             fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1144,11 +1431,17 @@ private fun OmniboxSearchOverlay(
                     Icon(
                         if (sug.isBookmark) Icons.Rounded.Bookmark else Icons.Rounded.History,
                         null,
-                        tint = if (sug.isBookmark) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (sug.isBookmark) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(sug.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                        Text(
+                            sug.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
                         Text(
                             sug.url,
                             style = MaterialTheme.typography.labelSmall,
@@ -1160,146 +1453,5 @@ private fun OmniboxSearchOverlay(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TabsBadgeButton(
-    count: Int,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    IconButton(onClick = onClick) {
-        Box(
-            modifier = Modifier
-                .size(23.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .border(1.8.dp, accent, RoundedCornerShape(6.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (count > 99) "99" else "$count",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun VaultProgressButton(
-    activeCount: Int,
-    progress: Float,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    val animProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "vault_ring"
-    )
-    IconButton(onClick = onClick) {
-        Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-            if (activeCount > 0) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val stroke = 2.6.dp.toPx()
-                    drawArc(
-                        color = accent.copy(alpha = 0.2f),
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = Offset(stroke, stroke),
-                        size = Size(size.width - stroke * 2, size.height - stroke * 2),
-                        style = Stroke(width = stroke)
-                    )
-                    drawArc(
-                        color = accent,
-                        startAngle = -90f,
-                        sweepAngle = (animProgress * 360f).coerceAtLeast(18f),
-                        useCenter = false,
-                        topLeft = Offset(stroke, stroke),
-                        size = Size(size.width - stroke * 2, size.height - stroke * 2),
-                        style = Stroke(width = stroke, cap = StrokeCap.Round)
-                    )
-                }
-            }
-            Icon(
-                Icons.Rounded.Download,
-                contentDescription = "Vault & Downloads",
-                tint = if (activeCount > 0) accent else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun MenuTile(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val ext = LocalRonnyColors.current
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(ext.surfacePill),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, label, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-@Composable
-private fun MenuActionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Icon(icon, label, modifier = Modifier.size(21.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun MenuToggleRow(
-    icon: ImageVector,
-    label: String,
-    checked: Boolean,
-    accent: Color,
-    onToggle: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, label, modifier = Modifier.size(21.dp))
-        Spacer(Modifier.width(14.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        Switch(
-            checked = checked,
-            onCheckedChange = { onToggle() },
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = accent,
-                checkedThumbColor = Color(0xFF04070E)
-            )
-        )
     }
 }

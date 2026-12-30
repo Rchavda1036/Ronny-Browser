@@ -1,6 +1,5 @@
 package com.ronnyapps.ronnybrowser.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -9,35 +8,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.ronnyapps.ronnybrowser.data.repository.AccentPreset
-import com.ronnyapps.ronnybrowser.data.repository.ThemeMode
+import com.ronnyapps.ronnybrowser.data.repository.AppThemeId
 
 data class RonnyExtendedColors(
+    val themeId: AppThemeId,
+    val isDark: Boolean,
     val accentPrimary: Color,
+    val onAccentPrimary: Color,
     val accentSecondary: Color,
     val surfaceElevated: Color,
     val surfacePill: Color,
     val borderSubtle: Color,
     val incognitoBg: Color,
+    val incognitoSurface: Color,
     val incognitoAccent: Color,
-    val isDark: Boolean,
-    val isAmoled: Boolean
+    val onIncognitoBg: Color,
+    val warningAccent: Color
 )
 
 val LocalRonnyColors = staticCompositionLocalOf {
     RonnyExtendedColors(
-        accentPrimary = Color(0xFF38BDF8),
-        accentSecondary = Color(0xFF818CF8),
-        surfaceElevated = Color(0xFF131A29),
-        surfacePill = Color(0xFF1A2236),
-        borderSubtle = Color(0x1FFFFFFF),
-        incognitoBg = Color(0xFF141122),
-        incognitoAccent = Color(0xFFC084FC),
+        themeId = AppThemeId.AMOLED_OBSIDIAN,
         isDark = true,
-        isAmoled = false
+        accentPrimary = Color(0xFFE2E8F0),
+        onAccentPrimary = Color(0xFF050507),
+        accentSecondary = Color(0xFF94A3B8),
+        surfaceElevated = Color(0xFF12141A),
+        surfacePill = Color(0xFF1A1D26),
+        borderSubtle = Color.White.copy(alpha = 0.08f),
+        incognitoBg = Color(0xFF0F0B18),
+        incognitoSurface = Color(0xFF1A1428),
+        incognitoAccent = Color(0xFFC084FC),
+        onIncognitoBg = Color(0xFFF4F1FA),
+        warningAccent = Color(0xFFF59E0B)
     )
 }
 
@@ -50,92 +58,97 @@ private val RonnyTypography = Typography(
     bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 13.5.sp),
     labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp),
     labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp),
-    labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 10.5.sp)
+    labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp)
 )
+
+fun contrastInkFor(background: Color): Color {
+    return if (background.luminance() > 0.44f) Color(0xFF0A0C10) else Color(0xFFF8FAFC)
+}
 
 @Composable
 fun RonnyBrowserTheme(
-    themeMode: ThemeMode,
+    themeId: AppThemeId,
     accentPreset: AccentPreset,
     content: @Composable () -> Unit
 ) {
-    val systemDark = isSystemInDarkTheme()
-    val isDark = when (themeMode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK, ThemeMode.AMOLED -> true
-    }
-    val isAmoled = themeMode == ThemeMode.AMOLED
+    val bg = Color(themeId.backgroundHex)
+    val surf = Color(themeId.surfaceHex)
+    val surfContainer = Color(themeId.surfaceContainerHex)
+    val surfHigh = Color(themeId.surfaceHighHex)
+    val onBg = Color(themeId.onBackgroundHex)
+    val onSurfVar = Color(themeId.onSurfaceVariantHex)
+    val outline = Color(themeId.outlineHex)
+    val outlineVar = if (themeId.isDark) onBg.copy(alpha = 0.08f) else onBg.copy(alpha = 0.09f)
 
-    val primary = Color(accentPreset.primaryHex)
+    val primary = if (themeId.isDark) Color(accentPreset.darkPrimaryHex) else Color(accentPreset.lightPrimaryHex)
+    val onPrimary = contrastInkFor(primary)
     val secondary = Color(accentPreset.secondaryHex)
+    val onSecondary = contrastInkFor(secondary)
 
-    val colorScheme = when {
-        isAmoled -> darkColorScheme(
+    val colorScheme = if (themeId.isDark) {
+        darkColorScheme(
             primary = primary,
-            onPrimary = Color(0xFF04070E),
+            onPrimary = onPrimary,
+            primaryContainer = primary.copy(alpha = 0.18f),
+            onPrimaryContainer = onBg,
             secondary = secondary,
-            onSecondary = Color(0xFF04070E),
-            background = Color(0xFF000000),
-            onBackground = Color(0xFFF1F5F9),
-            surface = Color(0xFF05070C),
-            onSurface = Color(0xFFF1F5F9),
-            surfaceVariant = Color(0xFF10131C),
-            onSurfaceVariant = Color(0xFF94A3B8),
-            outline = Color(0xFF232A3B),
-            outlineVariant = Color(0xFF181D2B),
-            error = Color(0xFFF87171)
+            onSecondary = onSecondary,
+            background = bg,
+            onBackground = onBg,
+            surface = surf,
+            onSurface = onBg,
+            surfaceVariant = surfHigh,
+            onSurfaceVariant = onSurfVar,
+            surfaceContainerLowest = bg,
+            surfaceContainerLow = surf,
+            surfaceContainer = surfContainer,
+            surfaceContainerHigh = surfHigh,
+            surfaceContainerHighest = surfHigh,
+            outline = outline,
+            outlineVariant = outlineVar,
+            error = Color(0xFFF87171),
+            onError = Color(0xFF1A0505)
         )
-        isDark -> darkColorScheme(
+    } else {
+        lightColorScheme(
             primary = primary,
-            onPrimary = Color(0xFF06101D),
+            onPrimary = onPrimary,
+            primaryContainer = primary.copy(alpha = 0.14f),
+            onPrimaryContainer = onBg,
             secondary = secondary,
-            onSecondary = Color(0xFF080D1B),
-            background = Color(0xFF090D16),
-            onBackground = Color(0xFFF1F5F9),
-            surface = Color(0xFF0E1422),
-            onSurface = Color(0xFFF1F5F9),
-            surfaceVariant = Color(0xFF172033),
-            onSurfaceVariant = Color(0xFF94A3B8),
-            outline = Color(0xFF29354E),
-            outlineVariant = Color(0xFF1C2538),
-            error = Color(0xFFF87171)
-        )
-        else -> lightColorScheme(
-            primary = primary,
-            onPrimary = Color(0xFF06131F),
-            secondary = secondary,
-            onSecondary = Color(0xFFFFFFFF),
-            background = Color(0xFFF4F6FB),
-            onBackground = Color(0xFF0F172A),
-            surface = Color(0xFFFFFFFF),
-            onSurface = Color(0xFF0F172A),
-            surfaceVariant = Color(0xFFE7ECF6),
-            onSurfaceVariant = Color(0xFF475569),
-            outline = Color(0xFFCBD5E1),
-            outlineVariant = Color(0xFFE2E8F0),
-            error = Color(0xFFDC2626)
+            onSecondary = onSecondary,
+            background = bg,
+            onBackground = onBg,
+            surface = surf,
+            onSurface = onBg,
+            surfaceVariant = surfHigh,
+            onSurfaceVariant = onSurfVar,
+            surfaceContainerLowest = surf,
+            surfaceContainerLow = surfContainer,
+            surfaceContainer = surfContainer,
+            surfaceContainerHigh = surfHigh,
+            surfaceContainerHighest = outline,
+            outline = outline,
+            outlineVariant = outlineVar,
+            error = Color(0xFFDC2626),
+            onError = Color(0xFFFFFFFF)
         )
     }
 
     val extended = RonnyExtendedColors(
+        themeId = themeId,
+        isDark = themeId.isDark,
         accentPrimary = primary,
+        onAccentPrimary = onPrimary,
         accentSecondary = secondary,
-        surfaceElevated = when {
-            isAmoled -> Color(0xFF0A0D14)
-            isDark -> Color(0xFF131B2C)
-            else -> Color(0xFFFFFFFF)
-        },
-        surfacePill = when {
-            isAmoled -> Color(0xFF121622)
-            isDark -> Color(0xFF192338)
-            else -> Color(0xFFE9EEF7)
-        },
-        borderSubtle = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f),
-        incognitoBg = if (isAmoled) Color(0xFF06040A) else Color(0xFF141022),
+        surfaceElevated = surfContainer,
+        surfacePill = surfHigh,
+        borderSubtle = outlineVar,
+        incognitoBg = if (themeId.isDark) Color(0xFF0E0A17) else Color(0xFF1B1528),
+        incognitoSurface = if (themeId.isDark) Color(0xFF191326) else Color(0xFF281F3B),
         incognitoAccent = Color(0xFFC084FC),
-        isDark = isDark,
-        isAmoled = isAmoled
+        onIncognitoBg = Color(0xFFF4F1FA),
+        warningAccent = if (themeId.isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
     )
 
     CompositionLocalProvider(LocalRonnyColors provides extended) {

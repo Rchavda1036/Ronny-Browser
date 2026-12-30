@@ -34,7 +34,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          "$SDKMANAGER" "platforms;android-36" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -80,18 +80,19 @@ jobs:
           body: |
             ## Ronny Browser v1.0.${{ github.run_number }} (by Ronny Apps)
 
-            Offline-first, ad-free native Android browser with built-in media sniffing, private Vault storage, HLS/AES-128 downloader, and a gesture-powered Media3 video player.
+            Offline-first, ad-free, private native Android browser built with Kotlin, Jetpack Compose (Material 3), and **Media3 1.11.2**.
 
             ### Direct Download
-            - **[RonnyBrowser-latest.apk](https://github.com/${{ github.repository }}/releases/latest/download/RonnyBrowser-latest.apk)** — always points to the newest signed build (installs as an in-place upgrade over previous versions).
+            - **[RonnyBrowser-latest.apk](https://github.com/${{ github.repository }}/releases/latest/download/RonnyBrowser-latest.apk)** — always points to the newest signed build (in-place upgrade).
 
-            ### Highlights
-            - Zero VPN, zero cloud sync, zero telemetry, zero ads
-            - Dual-layer media sniffer (network header capture + DOM/EME observer)
-            - Floating media toolbar pill with HLS quality selector & Vault folder picker
-            - Native Media3 player + HTML5 fullscreen gesture overlay (Brightness, Volume, Double-tap Seek, Scrubbing, Manual Orientation Rotate, Speed, Aspect Ratio, Screen Lock, PiP)
-            - Private Vault stored strictly in internal storage (`filesDir/vault/` with `.nomedia` guard)
-            - Mandatory safety toggle for Public Phone Downloads (OFF by default)
+            ### What's New
+            - **Production Vector Logo & Adaptive Icons:** Obsidian squircle with metallic wireframe globe, white italic `r`, and diagonal orbital swoosh (adaptive + monochrome + splash + Home + center `r` button)
+            - **10 Curated Themes + 8 Accent Colors** with semantic Material 3 WCAG AA+ contrast across dark & light modes
+            - **Minimal Home & 5-Button Bottom Bar:** Real high-res favicons, auto-hiding top & bottom bars, horizontal swipe tab switching, and the **Ronny (`r`) Control Center** (NO floating video pill)
+            - **Google Default Search + Always-Off SafeSearch** (`safe=off`, toggleable ON by default)
+            - **Inline Video Controller & Fullscreen Gesture Overlay:** Play/pause, seekbar, double-tap seek, horizontal scrubbing, top-right non-DRM **Download** button, Media3 `1.11.2` player with PiP, background audio, manual rotate, speed, aspect ratio & lock
+            - **Bulletproof Background Downloads & Private Vault:** `DownloadForegroundService` (`START_STICKY`, `WakeLock`, `WifiLock`), "Currently Playing on Page" Vault prompt card, hidden `filesDir/vault/` storage, and mandatory Public Downloads safety toggle (OFF by default)
+            - **4-Digit Passcode Lock & Biometrics:** Salted iterated SHA-256 PIN protecting Vault Only or Entire App
           files: |
             RonnyBrowser-latest.apk
             RonnyBrowser-v1.0.${{ github.run_number }}.apk

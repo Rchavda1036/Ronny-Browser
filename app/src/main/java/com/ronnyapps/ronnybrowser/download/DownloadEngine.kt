@@ -256,7 +256,9 @@ class DownloadEngine(
 
     private fun startDownloadService() {
         runCatching {
-            val intent = Intent(context, DownloadService::class.java)
+            val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                action = DownloadForegroundService.ACTION_START_QUEUE
+            }
             ContextCompat.startForegroundService(context, intent)
         }
     }

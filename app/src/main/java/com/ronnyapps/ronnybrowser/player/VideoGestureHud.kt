@@ -25,14 +25,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.VolumeDown
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,7 +56,7 @@ enum class HudAdjustType { BRIGHTNESS, VOLUME }
 data class VerticalHudState(
     val visible: Boolean = false,
     val type: HudAdjustType = HudAdjustType.VOLUME,
-    val level: Float = 0.5f // 0f..1f
+    val level: Float = 0.5f
 )
 
 data class DoubleTapHudState(
@@ -73,10 +73,14 @@ data class ScrubHudState(
     val durationMs: Long = 0L
 )
 
+// Video overlay HUDs always sit over dark video scrims for legibility.
+private val ScrimBg = Color(0xD90A0C12)
+private val ScrimInk = Color(0xFFF8FAFC)
+
 @Composable
 fun VerticalAdjustHud(
     state: VerticalHudState,
-    accentColor: Color = Color(0xFF38BDF8),
+    accentColor: Color,
     modifier: Modifier = Modifier
 ) {
     val animatedFill by animateFloatAsState(
@@ -92,9 +96,9 @@ fun VerticalAdjustHud(
             else -> Icons.Rounded.BrightnessHigh
         }
         HudAdjustType.VOLUME -> when {
-            percent == 0 -> Icons.Rounded.VolumeOff
-            percent < 45 -> Icons.Rounded.VolumeDown
-            else -> Icons.Rounded.VolumeUp
+            percent == 0 -> Icons.AutoMirrored.Rounded.VolumeOff
+            percent < 45 -> Icons.AutoMirrored.Rounded.VolumeDown
+            else -> Icons.AutoMirrored.Rounded.VolumeUp
         }
     }
 
@@ -107,8 +111,8 @@ fun VerticalAdjustHud(
         Column(
             modifier = Modifier
                 .clip(RoundedCornerShape(28.dp))
-                .background(Color(0xD90B101B))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                .background(ScrimBg)
+                .border(1.dp, ScrimInk.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
                 .padding(horizontal = 14.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -124,7 +128,7 @@ fun VerticalAdjustHud(
                     .width(8.dp)
                     .height(110.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.18f)),
+                    .background(ScrimInk.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Box(
@@ -142,7 +146,7 @@ fun VerticalAdjustHud(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "$percent%",
-                color = Color.White,
+                color = ScrimInk,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -153,7 +157,7 @@ fun VerticalAdjustHud(
 @Composable
 fun DoubleTapRippleHud(
     state: DoubleTapHudState,
-    accentColor: Color = Color(0xFF38BDF8),
+    accentColor: Color,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -163,7 +167,6 @@ fun DoubleTapRippleHud(
         modifier = modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Animated curved half-oval ripple
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -171,13 +174,13 @@ fun DoubleTapRippleHud(
                 if (state.isForward) {
                     path.moveTo(w, 0f)
                     path.lineTo(w * 0.68f, 0f)
-                    path.quadraticBezierTo(w * 0.44f, h * 0.5f, w * 0.68f, h)
+                    path.quadraticTo(w * 0.44f, h * 0.5f, w * 0.68f, h)
                     path.lineTo(w, h)
                     path.close()
                 } else {
                     path.moveTo(0f, 0f)
                     path.lineTo(w * 0.32f, 0f)
-                    path.quadraticBezierTo(w * 0.56f, h * 0.5f, w * 0.32f, h)
+                    path.quadraticTo(w * 0.56f, h * 0.5f, w * 0.32f, h)
                     path.lineTo(0f, h)
                     path.close()
                 }
@@ -186,7 +189,7 @@ fun DoubleTapRippleHud(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             accentColor.copy(alpha = 0.28f),
-                            Color.White.copy(alpha = 0.06f)
+                            ScrimInk.copy(alpha = 0.06f)
                         ),
                         center = Offset(if (state.isForward) w * 0.85f else w * 0.15f, h * 0.5f),
                         radius = Size(w * 0.6f, h).maxDimension * 0.7f
@@ -205,20 +208,20 @@ fun DoubleTapRippleHud(
                     modifier = Modifier
                         .size(58.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f)),
+                        .background(ScrimInk.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (state.isForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = ScrimInk,
                         modifier = Modifier.size(30.dp)
                     )
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (state.isForward) "+${state.accumulatedSeconds}s" else "-${state.accumulatedSeconds}s",
-                    color = Color.White,
+                    color = ScrimInk,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -230,7 +233,7 @@ fun DoubleTapRippleHud(
 @Composable
 fun ScrubPreviewHud(
     state: ScrubHudState,
-    accentColor: Color = Color(0xFF38BDF8),
+    accentColor: Color,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -246,8 +249,8 @@ fun ScrubPreviewHud(
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xE60B101B))
-                .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                .background(ScrimBg)
+                .border(1.dp, accentColor.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -258,10 +261,10 @@ fun ScrubPreviewHud(
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
             )
-            Text(text = "•", color = Color.White.copy(alpha = 0.5f), fontSize = 15.sp)
+            Text(text = "•", color = ScrimInk.copy(alpha = 0.5f), fontSize = 15.sp)
             Text(
-                text = "$targetText / $totalText",
-                color = Color.White,
+                text = if (state.durationMs > 0L) "$targetText / $totalText" else targetText,
+                color = ScrimInk,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium
             )

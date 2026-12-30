@@ -15,20 +15,23 @@ object SmartUrlUtils {
         return url.isNullOrBlank() || url == HOME_URL || url == "about:blank"
     }
 
-    fun resolveInput(rawInput: String, searchEngineBase: String = DEFAULT_SEARCH_ENGINE): String {
+    fun resolveInput(
+        rawInput: String,
+        searchEngineBase: String = DEFAULT_SEARCH_ENGINE,
+        safeSearchOff: Boolean = true
+    ): String {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return HOME_URL
         if (trimmed == HOME_URL) return HOME_URL
 
         val lower = trimmed.lowercase(Locale.ROOT)
         if (lower.startsWith("http://") || lower.startsWith("https://")) {
-            return trimmed
+            return if (safeSearchOff) rewriteGoogleSafeSearchOff(trimmed) ?: trimmed else trimmed
         }
         if (lower.startsWith("file://") || lower.startsWith("about:")) {
             return trimmed
         }
 
-        // Check if input looks like a domain / IP / localhost URL (no spaces)
         val hasSpaces = trimmed.contains(' ')
         if (!hasSpaces) {
             val isLocalhost = lower == "localhost" || lower.startsWith("localhost:") || lower.startsWith("localhost/")
@@ -42,12 +45,50 @@ object SmartUrlUtils {
                 return "http://$trimmed"
             }
             if (looksLikeDomain) {
-                return "https://$trimmed"
+                val url = "https://$trimmed"
+                return if (safeSearchOff) rewriteGoogleSafeSearchOff(url) ?: url else url
             }
         }
 
         val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name())
-        return "$searchEngineBase$encoded"
+        val suffix = if (safeSearchOff && searchEngineBase.contains("google.", ignoreCase = true)) "&safe=off" else ""
+        return "$searchEngineBase$encoded$suffix"
+    }
+
+    /**
+     * Returns a rewritten URL with safe=off if `url` is a Google Search results page
+     * whose `safe` query parameter is missing or not equal to "off"; returns null otherwise.
+     */
+    fun rewriteGoogleSafeSearchOff(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+            val isGoogleHost = host == "google.com" ||
+                Regex("^(?:[a-z0-9-]+\\.)?google\\.(?:[a-z]{2,3})(?:\\.[a-z]{2})?$").matches(host)
+            if (!isGoogleHost) return null
+            val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+            if (path != "/search" && !path.startsWith("/search/")) return null
+
+            val currentSafe = uri.getQueryParameter("safe")
+            if (currentSafe.equals("off", ignoreCase = true)) return null
+
+            // Preserve all other query parameters cleanly, replacing/appending safe=off
+            val builder = uri.buildUpon().clearQuery()
+            for (name in uri.queryParameterNames) {
+                if (!name.equals("safe", ignoreCase = true)) {
+                    for (value in uri.getQueryParameters(name)) {
+                        builder.appendQueryParameter(name, value)
+                    }
+                }
+            }
+            builder.appendQueryParameter("safe", "off")
+            builder.build().toString()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun extractHost(url: String?): String {
@@ -81,16 +122,16 @@ object SmartUrlUtils {
 
     fun colorForHost(hostOrTitle: String): Long {
         val palette = listOf(
-            0xFF38BDF8L, // Cyan
-            0xFF818CF8L, // Indigo
-            0xFF34D399L, // Emerald
-            0xFFF472B6L, // Pink
-            0xFFFB923CL, // Orange
-            0xFFA78BFAL, // Violet
-            0xFF2DD4BFL, // Teal
-            0xFFF87171L, // Coral
-            0xFFFBBF24L, // Amber
-            0xFF60A5FAL  // Sky
+            0xFF3B82F6L,
+            0xFF10B981L,
+            0xFF22D3EEL,
+            0xFFA855F7L,
+            0xFFF43F5EL,
+            0xFFF59E0BL,
+            0xFFEC4899L,
+            0xFF6366F1L,
+            0xFF14B8A6L,
+            0xFF64748BL
         )
         val idx = abs(hostOrTitle.hashCode()) % palette.size
         return palette[idx]
