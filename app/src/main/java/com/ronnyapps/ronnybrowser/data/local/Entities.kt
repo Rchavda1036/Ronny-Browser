@@ -127,3 +127,52 @@ data class DownloadChunkEntity(
     val currentByte: Long,
     val endByte: Long
 )
+
+@androidx.room.Entity(
+    tableName = "tags",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class TagEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    @androidx.room.ColumnInfo(collate = androidx.room.ColumnInfo.NOCASE) val name: String,
+    val colorHex: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@androidx.room.Entity(
+    tableName = "download_tag_cross_ref",
+    primaryKeys = ["downloadId", "tagId"],
+    indices = [Index(value = ["tagId"]), Index(value = ["downloadId"])],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = DownloadEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["downloadId"],
+            onDelete = androidx.room.ForeignKey.CASCADE
+        ),
+        androidx.room.ForeignKey(
+            entity = TagEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["tagId"],
+            onDelete = androidx.room.ForeignKey.CASCADE
+        )
+    ]
+)
+data class DownloadTagCrossRef(
+    val downloadId: String,
+    val tagId: Long
+)
+
+data class DownloadWithTags(
+    @androidx.room.Embedded val download: DownloadEntity,
+    @androidx.room.Relation(
+        parentColumn = "id",
+        entityColumn = "id",
+        associateBy = androidx.room.Junction(
+            value = DownloadTagCrossRef::class,
+            parentColumn = "downloadId",
+            entityColumn = "tagId"
+        )
+    )
+    val tags: List<TagEntity>
+)

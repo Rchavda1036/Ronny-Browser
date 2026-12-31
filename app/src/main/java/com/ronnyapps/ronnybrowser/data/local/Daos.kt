@@ -161,6 +161,17 @@ interface DownloadDao {
     @Query("UPDATE downloads SET localPath = :localPath, totalBytes = :totalBytes, updatedAt = :now WHERE id = :id")
     suspend fun updateTargetMeta(id: String, localPath: String, totalBytes: Long, now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE downloads SET extension = :extension, mimeType = :mimeType, fileName = :fileName, localPath = :localPath, durationMs = :durationMs, updatedAt = :now WHERE id = :id")
+    suspend fun updateStreamMeta(
+        id: String,
+        extension: String,
+        mimeType: String,
+        fileName: String,
+        localPath: String,
+        durationMs: Long,
+        now: Long = System.currentTimeMillis()
+    )
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
 
@@ -184,6 +195,68 @@ interface DownloadChunkDao {
 
     @Query("DELETE FROM download_chunks WHERE downloadId IN (:downloadIds)")
     suspend fun deleteForDownloads(downloadIds: List<String>)
+}
+
+@Dao
+interface TagDao {
+    @Query("SELECT * FROM tags ORDER BY name ASC")
+    fun observeAllTags(): Flow<List<TagEntity>>
+
+    @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun getByNameInsensitive(name: String): TagEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTag(tag: TagEntity): Long
+
+    @Update
+    suspend fun updateTag(tag: TagEntity)
+
+    @Delete
+    suspend fun deleteTag(tag: TagEntity)
+
+    @androidx.room.Transaction
+    @Query("SELECT * FROM downloads WHERE status = 'COMPLETED' ORDER BY createdAt DESC")
+    fun observeCompletedWithTags(): Flow<List<DownloadWithTags>>
+
+    @Query("SELECT * FROM download_tag_cross_ref")
+    fun observeAllCrossRefs(): Flow<List<DownloadTagCrossRef>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCrossRefs(refs: List<DownloadTagCrossRef>)
+
+    @Query("DELETE FROM download_tag_cross_ref WHERE downloadId IN (:downloadIds) AND tagId = :tagId")
+    suspend fun deleteTagFromDownloads(downloadIds: List<String>, tagId: Long)
+
+    @androidx.room.Transaction
+    suspend fun applyBulkTagChanges(
+        downloadIds: List<String>,
+        addTagIds: Set<Long>,
+        removeTagIds: Set<Long>
+    ) {
+        if (downloadIds.isEmpty()) return
+        removeTagIds.forEach { tagId ->
+            deleteTagFromDownloads(downloadIds, tagId)
+        }
+        if (addTagIds.isNotEmpty()) {
+            val refs = buildList(downloadIds.size * addTagIds.size) {
+                downloadIds.forEach { dlId ->
+                    addTagIds.forEach { tagId ->
+                        add(DownloadTagCrossRef(downloadId = dlId, tagId = tagId))
+                    }
+                }
+            }
+            insertCrossRefs(refs)
+        }
+    }
+
+    @androidx.room.Transaction
+    suspend fun createOrGetTag(name: String, colorHex: String?): TagEntity {
+        val clean = name.trim()
+        val existing = getByNameInsensitive(clean)
+        if (existing != null) return existing
+        val newId = insertTag(TagEntity(name = clean, colorHex = colorHex))
+        return TagEntity(id = newId, name = clean, colorHex = colorHex)
+    }
 }
 
 @Dao

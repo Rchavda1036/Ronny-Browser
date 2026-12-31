@@ -1163,10 +1163,13 @@ fun BrowserScreen(
 
     // Vault Download Sheet (opened via inline video Download button, fullscreen overlay, R sheet, or Vault prompt!)
     if (mediaSheetOpen) {
+        val ronnyApp = remember(context) { context.applicationContext as com.ronnyapps.ronnybrowser.RonnyBrowserApp }
+        val availableTags by ronnyApp.database.tagDao().observeAllTags().collectAsState(initial = emptyList())
         MediaDownloadSheet(
             detectedMedia = activeTab?.detectedMedia.orEmpty(),
             drmDetectedOnPage = activeTab?.drmDetectedOnPage == true,
             vaultFolders = vaultFolders,
+            availableTags = availableTags,
             showPublicDownloadsOption = settings.showPublicDownloadsInMenus,
             onDismiss = { mediaSheetOpen = false },
             onPlayInNativePlayer = { media, streamUrl ->
@@ -1181,7 +1184,7 @@ fun BrowserScreen(
                     isHls = media.kind == MediaKind.HLS
                 )
             },
-            onStartDownload = { media, streamUrl, title, qLabel, folderId, estSize, durMs ->
+            onStartDownload = { media, streamUrl, title, qLabel, folderId, estSize, durMs, initialTagIds ->
                 haptics.confirm()
                 ensureNotificationPermission()
                 viewModel.downloadEngine.enqueue(
@@ -1191,7 +1194,8 @@ fun BrowserScreen(
                     qualityLabel = qLabel,
                     folderId = folderId,
                     estimatedSizeBytes = estSize,
-                    durationMs = durMs
+                    durationMs = durMs,
+                    initialTagIds = initialTagIds
                 )
                 mediaSheetOpen = false
                 Toast.makeText(context, "Downloading in background to Private Vault", Toast.LENGTH_SHORT).show()

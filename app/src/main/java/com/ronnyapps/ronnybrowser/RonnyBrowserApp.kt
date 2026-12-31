@@ -39,7 +39,8 @@ class RonnyBrowserApp : Application() {
             downloadChunkDao = database.downloadChunkDao(),
             vaultStorage = vaultStorage,
             settingsRepository = settingsRepository,
-            videoMarkerDao = database.videoMarkerDao()
+            videoMarkerDao = database.videoMarkerDao(),
+            tagDao = database.tagDao()
         )
     }
 }

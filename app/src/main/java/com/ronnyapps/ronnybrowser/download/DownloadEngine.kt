@@ -68,7 +68,8 @@ class DownloadEngine(
     private val downloadChunkDao: DownloadChunkDao? = null,
     val vaultStorage: VaultStorage,
     private val settingsRepository: SettingsRepository,
-    private val videoMarkerDao: VideoMarkerDao? = null
+    private val videoMarkerDao: VideoMarkerDao? = null,
+    private val tagDao: com.ronnyapps.ronnybrowser.data.local.TagDao? = null
 ) {
     companion object {
         private const val IO_BUFFER_SIZE = 64 * 1024 // 64 KB high-throughput buffer
@@ -181,7 +182,8 @@ class DownloadEngine(
         qualityLabel: String = "",
         folderId: Long? = null,
         estimatedSizeBytes: Long = media.contentLengthBytes,
-        durationMs: Long = media.durationMs
+        durationMs: Long = media.durationMs,
+        initialTagIds: Set<Long> = emptySet()
     ): String {
         val id = UUID.randomUUID().toString()
         val isHls = media.kind == MediaKind.HLS || overrideUrl.lowercase().contains(".m3u8")
@@ -214,6 +216,9 @@ class DownloadEngine(
 
         scope.launch {
             downloadDao.upsert(entity)
+            if (initialTagIds.isNotEmpty()) {
+                tagDao?.applyBulkTagChanges(listOf(id), initialTagIds, emptySet())
+            }
             startDownloadService()
             scheduleNext()
         }
@@ -1284,7 +1289,14 @@ class DownloadEngine(
             localPath = targetFile.absolutePath,
             durationMs = if (entity.durationMs > 0L) entity.durationMs else playlist.totalDurationMs
         )
-        downloadDao.upsert(updatedEntity)
+        downloadDao.updateStreamMeta(
+            id = updatedEntity.id,
+            extension = ext,
+            mimeType = finalMime,
+            fileName = updatedEntity.fileName,
+            localPath = targetFile.absolutePath,
+            durationMs = updatedEntity.durationMs
+        )
         finalizeDownload(updatedEntity, targetFile)
     }
 

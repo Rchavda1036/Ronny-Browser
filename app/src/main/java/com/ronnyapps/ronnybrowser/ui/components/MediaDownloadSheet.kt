@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ronnyapps.ronnybrowser.core.FormatUtils
+import com.ronnyapps.ronnybrowser.data.local.TagEntity
 import com.ronnyapps.ronnybrowser.data.local.VaultFolderEntity
 import com.ronnyapps.ronnybrowser.media.DetectedMedia
 import com.ronnyapps.ronnybrowser.media.HlsParser
@@ -72,6 +73,7 @@ fun MediaDownloadSheet(
     detectedMedia: List<DetectedMedia>,
     drmDetectedOnPage: Boolean,
     vaultFolders: List<VaultFolderEntity>,
+    availableTags: List<TagEntity> = emptyList(),
     showPublicDownloadsOption: Boolean,
     onDismiss: () -> Unit,
     onPlayInNativePlayer: (media: DetectedMedia, streamUrl: String) -> Unit,
@@ -82,7 +84,8 @@ fun MediaDownloadSheet(
         qualityLabel: String,
         folderId: Long?,
         estimatedSizeBytes: Long,
-        durationMs: Long
+        durationMs: Long,
+        initialTagIds: Set<Long>
     ) -> Unit
 ) {
     val ext = LocalRonnyColors.current
@@ -96,6 +99,7 @@ fun MediaDownloadSheet(
         mutableStateOf(selectedMedia?.title ?: "Video")
     }
     var selectedFolderId by remember { mutableStateOf<Long?>(vaultFolders.firstOrNull()?.id) }
+    var selectedTagIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var hlsQualities by remember { mutableStateOf<List<HlsQualityOption>>(emptyList()) }
     var selectedQuality by remember { mutableStateOf<HlsQualityOption?>(null) }
     var loadingMeta by remember { mutableStateOf(false) }
@@ -396,6 +400,33 @@ fun MediaDownloadSheet(
                 }
             }
 
+            if (availableTags.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text("Tags (Optional)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableTags.forEach { tag ->
+                        val isSel = tag.id in selectedTagIds
+                        val tagColor = com.ronnyapps.ronnybrowser.ui.screens.parseTagColor(tag.colorHex, ext.accentPrimary)
+                        FilterChip(
+                            selected = isSel,
+                            onClick = {
+                                haptics.tick()
+                                selectedTagIds = if (isSel) selectedTagIds - tag.id else selectedTagIds + tag.id
+                            },
+                            label = { Text(tag.name) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = tagColor.copy(alpha = 0.2f),
+                                selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
 
             val activeMedia = selectedMedia
@@ -429,7 +460,8 @@ fun MediaDownloadSheet(
                                 selectedQuality?.label ?: activeMedia.resolutionLabel,
                                 selectedFolderId,
                                 selectedQuality?.estimatedSizeBytes ?: probedSizeBytes,
-                                selectedQuality?.durationMs ?: activeMedia.durationMs
+                                selectedQuality?.durationMs ?: activeMedia.durationMs,
+                                selectedTagIds
                             )
                         }
                     },

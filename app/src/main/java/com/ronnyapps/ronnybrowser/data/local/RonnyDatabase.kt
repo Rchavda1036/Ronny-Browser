@@ -18,9 +18,11 @@ import kotlinx.coroutines.launch
         VaultFolderEntity::class,
         DownloadEntity::class,
         DownloadChunkEntity::class,
+        TagEntity::class,
+        DownloadTagCrossRef::class,
         VideoMarkerEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class RonnyDatabase : RoomDatabase() {
@@ -30,6 +32,7 @@ abstract class RonnyDatabase : RoomDatabase() {
     abstract fun vaultFolderDao(): VaultFolderDao
     abstract fun downloadDao(): DownloadDao
     abstract fun downloadChunkDao(): DownloadChunkDao
+    abstract fun tagDao(): TagDao
     abstract fun videoMarkerDao(): VideoMarkerDao
 
     companion object {
@@ -73,6 +76,35 @@ abstract class RonnyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tags` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL COLLATE NOCASE,
+                        `colorHex` TEXT,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_name` ON `tags` (`name`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `download_tag_cross_ref` (
+                        `downloadId` TEXT NOT NULL,
+                        `tagId` INTEGER NOT NULL,
+                        PRIMARY KEY(`downloadId`, `tagId`),
+                        FOREIGN KEY(`downloadId`) REFERENCES `downloads`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`tagId`) REFERENCES `tags`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tag_cross_ref_tagId` ON `download_tag_cross_ref` (`tagId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tag_cross_ref_downloadId` ON `download_tag_cross_ref` (`downloadId`)")
+            }
+        }
+
         fun getInstance(context: Context): RonnyDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -80,8 +112,13 @@ abstract class RonnyDatabase : RoomDatabase() {
                     RonnyDatabase::class.java,
                     "ronny_browser.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .addCallback(object : Callback() {
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            super.onOpen(db)
+                            db.setForeignKeyConstraintsEnabled(true)
+                        }
+
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
                             INSTANCE?.let { database ->

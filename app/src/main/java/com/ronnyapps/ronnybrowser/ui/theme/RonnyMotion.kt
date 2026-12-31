@@ -22,6 +22,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 
 /**
  * Centralized flagship weighted motion & physics engine for Ronny Browser.
@@ -49,6 +50,9 @@ object RonnyMotion {
         spring(dampingRatio = WeightedDamping, stiffness = WeightedStiffness)
 
     fun weightedIntOffset(): SpringSpec<IntOffset> =
+        spring(dampingRatio = WeightedDamping, stiffness = WeightedStiffness)
+
+    fun weightedIntSize(): SpringSpec<IntSize> =
         spring(dampingRatio = WeightedDamping, stiffness = WeightedStiffness)
 
     fun weightedDp(): SpringSpec<Dp> =
