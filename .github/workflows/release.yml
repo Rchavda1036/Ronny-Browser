@@ -64,39 +64,39 @@ jobs:
 
       - name: Prepare Release APK Assets
         run: |
-          VERSION="1.0.${{ github.run_number }}"
+          VERSION="1.${{ github.run_number }}"
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          cp "$APK_SRC" "RonnyBrowser-latest.apk"
           cp "$APK_SRC" "RonnyBrowser-v${VERSION}.apk"
           ls -lh RonnyBrowser-*.apk
 
       - name: Publish Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: "Ronny Browser v1.0.${{ github.run_number }}"
+          tag_name: "v1.${{ github.run_number }}"
+          name: "Ronny Browser v1.${{ github.run_number }}"
           make_latest: "true"
           generate_release_notes: true
           body: |
-            ## Ronny Browser v1.0.${{ github.run_number }} (by Ronny Apps)
+            ## Ronny Browser v1.${{ github.run_number }} (by Ronny Apps)
 
             Offline-first, ad-free, private native Android browser built with Kotlin, Jetpack Compose (Material 3), and **Media3 1.11.2**.
 
             ### Direct Download
-            - **[RonnyBrowser-latest.apk](https://github.com/${{ github.repository }}/releases/latest/download/RonnyBrowser-latest.apk)** — always points to the newest signed build (in-place upgrade).
+            - **[RonnyBrowser-v1.${{ github.run_number }}.apk](https://github.com/${{ github.repository }}/releases/download/v1.${{ github.run_number }}/RonnyBrowser-v1.${{ github.run_number }}.apk)** — signed release build (seamless in-place upgrade).
 
             ### What's New
-            - **Anti-Slop Micro-Polish (Zero Downgrades):**
-              - **Lucide-Style Uniform Iconography (`RonnyIcons`):** Crisp `24.dp` / `1.75f` stroke-weight rounded icons across the Bottom Bar, Ronny Control Center, Vault Header, Search/Filter Bar, Settings, and Video Player controls (attached Ronny logo and stylized `R` center button untouched)
-              - **NumberFlow-Style Rolling Odometer Digits (`RollingNumberText`):** GPU-accelerated per-digit vertical slide animations with tabular numerals (`tnum`) on the new **Live Download Inspector (`i` Sheet)**, active download cards, live telemetry banner, bottom-bar tab count badge, and Vault filter result counter
-              - **Dynamic Island-Style Morphing Status Pill (`RonnyStatusPill`):** Replaced plain Android Toasts with a sleek, swipe-dismissible top morphing status pill (2.5s auto-dismiss, frosted specular surface, tactile haptics), including clickable **Saved to Vault • Tap to Play** actions
-              - **Specular Hairline Surface Polish:** Subtle `0.75.dp` top-to-bottom specular gradient borders on cards, sheets, dock, and panels plus zero-layout-shift `animateContentSize` transitions
-            - **Persistent Source Page & Download Link Preservation (Room v5):**
-              - Captures `sourcePageUrl`, `downloadUrl`, and asynchronous `fileSha256` on every download (lossless `MIGRATION_4_5` backfilling existing records)
-              - **Dual-Layer Link Survival:** Layer A persistent `download_source_ledger` table (retained even after moving/exporting files out of the Vault; clearable in **Settings → Privacy & Security**) + Layer B lossless MP4/M4V/M4A `moov/udta/rnny` metadata embedding (zero re-encoding, `stco`/`co64` patching for faststart files, synced automatically right before export)
-              - **Import Files to Vault:** New **Import Files to Vault** action in the Vault Sort/Actions menu automatically recovers original `sourcePageUrl` and `downloadUrl` from embedded MP4 metadata and the SHA-256 ledger
-              - **Vault 3-Dot Menu & File Info Sheet:** Added **Open Source Page** (opens in a new tab), **Copy Download Link**, **Copy Source Page Link**, and a full **File Info / Details** sheet showing clickable source domain, download link, SHA-256 fingerprint, and link survival badge
-            - **All v1.0.7 & Earlier Features Preserved:** Custom Vault tagging + multi-select bulk tagging + live compound filtering, screenshots & screen recording allowed everywhere with Ronny logo Recents cover, turbo 8-thread zero-copy work-stealing downloader + 10-segment HLS engine, 10 themes + 8 accents, Google `safe=off` + banner hider, 5s passcode grace, aggressive smart Force Dark Mode, unified video player, hidden Vault thumbnails + frame picker, and video timestamp markers & notes
+            - **1-Tap Downloads Dock & Reorganized Top Bar:**
+              - **Bottom Dock (5 buttons):** Back, Forward, Center Hero **R**, **1-Tap Downloads / Private Vault** with live animated `Canvas` **radial pie-chart progress fill**, and Tab Switcher (rolling count badge) — stays centered in a floating `520.dp` pill on tablets
+              - **Top Address Bar:** Left one-tap **color-changing Ad-Blocker Shield** (Emerald Green filled when protecting, Soft Red/Grey slashed when whitelisted/paused), URL bar, and right-aligned **Bookmark Star**, **Reload / Stop**, and **Home** — plus inline **Copy**, **Paste**, and **Paste & Go** pills when editing the URL
+              - **Ronny (`R`) Control Center:** Clean **3×2 Quick Mode Toggles Grid** (**Theme**, **Private**, **Web Dark**, **AdBlock**, **Desktop**, and **Share / Copy** expanding inline Copy/Share pills)
+            - **Home Page Customization (`Settings → Home Page`):** Logo-Only / Minimal Mode, Speed Dial Columns (`3–6`), Speed Dial Rows (`All` or `1–4`), **Frequently Visited Sites** toggle, **Show Shortcut Labels** toggle, and **long-press multi-select bulk delete** on Speed Dial tiles (preserving single-tile Edit)
+            - **Vault Fixes, `15 × 6` Grid & Granular Speed Controls:**
+              - Restored **Search** and **Download Settings (`SlidersHorizontal` / Tune)** side-by-side in the Private Vault header (opening Sort Order + `Auto / 2 / 3 / 4 / 6 / 15 × 6` Grid + Folder Scope + Size Filter)
+              - Added smooth animated mini **pie-chart progress indicators** alongside the progress bar on active download cards
+              - Kept **Show Public Phone Downloads in Folder/Move Menu** OFF by default while keeping explicit **"Export to Device Downloads"** in every file's 3-dot menu (with MP4 metadata & ledger sync)
+              - Added **Parallel Downloading** toggle + `1–5` stepper and **Multi-Threaded Downloading** toggle + `4–8` threads slider
+            - **Stealth Ad-Blocker & Whitelist Manager:** Silent `200 OK` stub responses (`/* */` JS, 1×1 transparent GIF, empty CSS/VAST/JSON/HTML), non-breaking anti-adblock JS defuser, one-tap address-bar site whitelist toggle, and dedicated **Privacy & Ad-Blocker** whitelist manager in Settings
+            - **Natural Website Dark Mode (Fixed YouTube / Dark Sites):** Declared `android:isLightTheme="false"` (API 29+), upgraded luminance/attribute/host checks to never double-invert native dark sites (YouTube, GitHub Dark, Reddit Dark, etc.), softened CSS charcoal fallback (`#121418`), and added **Per-Site Dark Mode Rules** (Exclude / Force Apply) in Settings
+            - **All Prior Features Preserved:** Lucide icons, rolling odometer digits, Dynamic Island status pill, Live Download Inspector, specular borders, Room v5 source/download link ledger + lossless MP4 `moov/udta/rnny` embedding + Import Files to Vault, Vault tags & compound filtering, 8-thread work-stealing downloader, 10 themes + 8 accents, Google `safe=off`, 5s passcode grace, screenshots allowed + Ronny logo Recents cover, unified video player, hidden Vault thumbnails + frame picker, and timestamp markers & notes
           files: |
-            RonnyBrowser-latest.apk
-            RonnyBrowser-v1.0.${{ github.run_number }}.apk
+            RonnyBrowser-v1.${{ github.run_number }}.apk

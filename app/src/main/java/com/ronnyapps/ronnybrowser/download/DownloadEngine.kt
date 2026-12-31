@@ -93,6 +93,12 @@ class DownloadEngine(
     private var maxConcurrent = 3
 
     @Volatile
+    private var parallelEnabled = true
+
+    @Volatile
+    private var multiThreadedEnabled = true
+
+    @Volatile
     private var configuredThreadCount = 8
 
     private val _aggregateProgress = MutableStateFlow(AggregateDownloadProgress())
@@ -124,8 +130,14 @@ class DownloadEngine(
         vaultStorage.ensureInitialized()
         scope.launch {
             settingsRepository.settingsFlow.collect { s ->
-                maxConcurrent = s.maxConcurrentDownloads.coerceIn(1, 5)
-                configuredThreadCount = s.downloadThreadCount.coerceIn(4, 8)
+                val prevMax = maxConcurrent
+                parallelEnabled = s.parallelDownloadingEnabled
+                multiThreadedEnabled = s.multiThreadedDownloadingEnabled
+                maxConcurrent = if (s.parallelDownloadingEnabled) s.maxConcurrentDownloads.coerceIn(1, 5) else 1
+                configuredThreadCount = if (s.multiThreadedDownloadingEnabled) s.downloadThreadCount.coerceIn(4, 8) else 1
+                if (maxConcurrent > prevMax) {
+                    scheduleNext()
+                }
             }
         }
         scope.launch {
@@ -494,8 +506,8 @@ class DownloadEngine(
 
         downloadDao.updateTargetMeta(entity.id, targetFile.absolutePath, totalBytes)
 
-        val requestedThreads = configuredThreadCount.coerceIn(4, 8)
-        val useMultiThread = supportsRanges && totalBytes > MULTI_THREAD_MIN_BYTES
+        val requestedThreads = if (multiThreadedEnabled) configuredThreadCount.coerceIn(4, 8) else 1
+        val useMultiThread = multiThreadedEnabled && supportsRanges && totalBytes > MULTI_THREAD_MIN_BYTES
         var singleSupportsRanges = supportsRanges
 
         if (useMultiThread) {
@@ -1110,6 +1122,7 @@ class DownloadEngine(
 
         val totalSegments = playlist.segments.size
         val hlsConcurrency = when {
+            !multiThreadedEnabled -> 1
             configuredThreadCount >= 8 -> 10
             configuredThreadCount >= 6 -> 8
             else -> configuredThreadCount.coerceIn(4, 10)

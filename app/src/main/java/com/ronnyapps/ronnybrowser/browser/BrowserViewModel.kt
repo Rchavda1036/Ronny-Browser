@@ -95,6 +95,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     val history = browserRepo.history
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val frequentlyVisited = browserRepo.frequentlyVisited
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val vaultFolders = app.database.vaultFolderDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -279,7 +282,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     mainHandler.post {
                         updateTab(tabId) { it.copy(blockedCount = it.blockedCount + 1) }
                     }
-                    return adBlocker.emptyResponse()
+                    return adBlocker.stealthBlockResponse(reqUrl)
                 }
 
                 if (!request.isForMainFrame) {
@@ -391,6 +394,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 _barsVisible.value = true
+                val curSettings = this@BrowserViewModel.settings.value
+                if (curSettings.adBlockEnabled && !adBlocker.isSiteWhitelisted(safeUrl, curSettings.adBlockWhitelistedHosts)) {
+                    view?.evaluateJavascript(AdBlockerEngine.ANTI_ADBLOCK_DEFUSER_JS, null)
+                }
                 view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
                 if (SmartUrlUtils.isGoogleSearchUrl(safeUrl)) {
                     view?.evaluateJavascript(MediaSnifferScript.HIDE_GOOGLE_SAFESEARCH_BANNER_JS, null)
@@ -413,11 +420,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         canGoForward = view?.canGoForward() ?: false
                     )
                 }
+                val curSettings = this@BrowserViewModel.settings.value
+                if (curSettings.adBlockEnabled && !adBlocker.isSiteWhitelisted(safeUrl, curSettings.adBlockWhitelistedHosts)) {
+                    view?.evaluateJavascript(AdBlockerEngine.ANTI_ADBLOCK_DEFUSER_JS, null)
+                }
                 view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
                 if (SmartUrlUtils.isGoogleSearchUrl(safeUrl)) {
                     view?.evaluateJavascript(MediaSnifferScript.HIDE_GOOGLE_SAFESEARCH_BANNER_JS, null)
                 }
-                view?.let { applyForceDarkCssIfNeeded(it, this@BrowserViewModel.settings.value) }
+                view?.let {
+                    applyForceDarkToWebView(it, curSettings, safeUrl)
+                    applyForceDarkCssIfNeeded(it, curSettings, safeUrl)
+                }
 
                 if (!isIncognito && safeUrl.startsWith("http")) {
                     viewModelScope.launch(Dispatchers.IO) {
@@ -964,6 +978,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun deleteBookmarks(list: List<BookmarkEntity>) {
+        if (list.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            list.forEach { browserRepo.deleteBookmark(it) }
+        }
+    }
+
     fun toggleBookmarkForActiveTab() {
         val active = getActiveTab() ?: return
         if (SmartUrlUtils.isHomeUrl(active.url)) return
@@ -1025,17 +1046,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun isHostInSet(url: String?, hostSet: Set<String>): Boolean {
+        if (url.isNullOrBlank() || hostSet.isEmpty()) return false
+        var current = SmartUrlUtils.extractHost(url).lowercase().removePrefix("www.")
+        while (current.contains('.')) {
+            if (current in hostSet) return true
+            current = current.substringAfter('.')
+        }
+        return false
+    }
+
     private fun applyForceDarkToAllWebViews(s: BrowserSettings) {
         mainHandler.post {
-            webViews.values.forEach { wv ->
-                applyForceDarkToWebView(wv, s)
-                applyForceDarkCssIfNeeded(wv, s)
+            webViews.forEach { (tabId, wv) ->
+                val url = wv.url ?: _tabs.value.firstOrNull { it.id == tabId }?.url.orEmpty()
+                applyForceDarkToWebView(wv, s, url)
+                applyForceDarkCssIfNeeded(wv, s, url)
             }
         }
     }
 
-    private fun applyForceDarkToWebView(wv: WebView, s: BrowserSettings) {
-        val wantDark = s.forceDarkWebpages
+    private fun applyForceDarkToWebView(wv: WebView, s: BrowserSettings, pageUrl: String = "") {
+        val targetUrl = pageUrl.ifBlank { wv.url.orEmpty() }
+        val excluded = isHostInSet(targetUrl, s.darkModeExcludedHosts)
+        val forced = isHostInSet(targetUrl, s.darkModeForcedHosts)
+        val wantDark = !excluded && (forced || s.forceDarkWebpages)
+
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, wantDark)
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
@@ -1047,12 +1083,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun applyForceDarkCssIfNeeded(wv: WebView, s: BrowserSettings) {
-        val wantDark = s.forceDarkWebpages
-        wv.evaluateJavascript(
-            if (wantDark) MediaSnifferScript.FORCE_DARK_CSS_JS else MediaSnifferScript.REMOVE_FORCE_DARK_CSS_JS,
-            null
-        )
+    private fun applyForceDarkCssIfNeeded(wv: WebView, s: BrowserSettings, pageUrl: String = "") {
+        val targetUrl = pageUrl.ifBlank { wv.url.orEmpty() }
+        val excluded = isHostInSet(targetUrl, s.darkModeExcludedHosts)
+        val forced = isHostInSet(targetUrl, s.darkModeForcedHosts)
+        val script = when {
+            excluded -> MediaSnifferScript.REMOVE_FORCE_DARK_CSS_JS
+            forced -> MediaSnifferScript.smartDarkModeJs(forceApply = true)
+            s.forceDarkWebpages -> MediaSnifferScript.smartDarkModeJs(forceApply = false)
+            else -> MediaSnifferScript.REMOVE_FORCE_DARK_CSS_JS
+        }
+        wv.evaluateJavascript(script, null)
     }
 
     override fun onCleared() {

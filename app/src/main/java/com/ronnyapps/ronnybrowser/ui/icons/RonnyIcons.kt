@@ -386,6 +386,48 @@ object RonnyIcons {
         }
     }
 
+    val ShieldFilled: ImageVector by lazy {
+        lucide("ShieldFilled") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 21.2f)
+                curveTo(16.7f, 19f, 20.2f, 15.7f, 20.2f, 11.2f)
+                lineTo(20.2f, 5.1f); lineTo(12f, 2.3f); lineTo(3.8f, 5.1f); lineTo(3.8f, 11.2f)
+                curveTo(3.8f, 15.7f, 7.3f, 19f, 12f, 21.2f); close()
+            }
+        }
+    }
+
+    val ShieldOff: ImageVector by lazy {
+        lucide("ShieldOff") {
+            stroke {
+                moveTo(19.7f, 14f)
+                curveTo(19.9f, 13.1f, 20f, 12.2f, 20f, 11.2f)
+                lineTo(20f, 5.2f); lineTo(12f, 2.5f); lineTo(8.5f, 3.7f)
+                moveTo(4.7f, 5.0f); lineTo(4f, 5.2f); lineTo(4f, 11.2f)
+                curveTo(4f, 15.6f, 7.5f, 18.8f, 12f, 21f)
+                curveTo(14.3f, 19.9f, 16.4f, 18.5f, 17.8f, 16.8f)
+                moveTo(3f, 3f); lineTo(21f, 21f)
+            }
+        }
+    }
+
+    val Clipboard: ImageVector by lazy {
+        lucide("Clipboard") {
+            stroke {
+                moveTo(9f, 4f); lineTo(15f, 4f)
+                quadTo(16f, 4f, 16f, 5f); lineTo(16f, 6f)
+                quadTo(16f, 7f, 15f, 7f); lineTo(9f, 7f)
+                quadTo(8f, 7f, 8f, 6f); lineTo(8f, 5f)
+                quadTo(8f, 4f, 9f, 4f); close()
+                moveTo(16f, 5.5f); lineTo(18f, 5.5f)
+                quadTo(19.5f, 5.5f, 19.5f, 7f); lineTo(19.5f, 19.5f)
+                quadTo(19.5f, 21f, 18f, 21f); lineTo(6f, 21f)
+                quadTo(4.5f, 21f, 4.5f, 19.5f); lineTo(4.5f, 7f)
+                quadTo(4.5f, 5.5f, 6f, 5.5f); lineTo(8f, 5.5f)
+            }
+        }
+    }
+
     val Moon: ImageVector by lazy {
         lucide("Moon") {
             stroke {

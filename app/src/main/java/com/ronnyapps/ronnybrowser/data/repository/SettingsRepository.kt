@@ -160,21 +160,43 @@ enum class PasscodeScope(val displayName: String) {
     WHOLE_APP("Entire Ronny Browser App")
 }
 
+enum class VaultGridMode(val label: String, val fixedColumns: Int?, val compactMatrix: Boolean = false) {
+    AUTO("Auto", null),
+    COL_2("2 Col", 2),
+    COL_3("3 Col", 3),
+    COL_4("4 Col", 4),
+    COL_6("6 Col", 6),
+    MATRIX_15X6("15 × 6", 6, compactMatrix = true)
+}
+
 data class BrowserSettings(
     val themeId: AppThemeId = AppThemeId.AMOLED_OBSIDIAN,
     val accentPreset: AccentPreset = AccentPreset.ICE_SILVER,
     val forceDarkWebpages: Boolean = true,
+    val darkModeExcludedHosts: Set<String> = emptySet(),
+    val darkModeForcedHosts: Set<String> = emptySet(),
     val bottomBarAutoHide: Boolean = true,
     val adBlockEnabled: Boolean = true,
     val adBlockWhitelistedHosts: Set<String> = emptySet(),
     val keepGoogleSafeSearchOff: Boolean = true,
     val homePageUrl: String = SmartUrlUtils.HOME_URL,
     val searchEngineUrl: String = SmartUrlUtils.DEFAULT_SEARCH_ENGINE,
+    // Home Page Customization
+    val homeLogoOnlyMode: Boolean = false,
+    val homeSpeedDialColumns: Int = 4,
+    val homeSpeedDialRows: Int = 0, // 0 = Unlimited, 1..4 = capped rows
+    val homeShowFrequentlyVisited: Boolean = true,
+    val homeShowShortcutLabels: Boolean = true,
+    // Video Player
     val seekIntervalSeconds: Int = 10,
     val autoOpenNativePlayer: Boolean = false,
     val backgroundAudioPlayback: Boolean = true,
+    // Downloads & Vault Granular Speed Controls
+    val parallelDownloadingEnabled: Boolean = true,
     val maxConcurrentDownloads: Int = 3,
+    val multiThreadedDownloadingEnabled: Boolean = true,
     val downloadThreadCount: Int = 8,
+    val vaultGridMode: VaultGridMode = VaultGridMode.AUTO,
     val showPublicDownloadsInMenus: Boolean = false,
     val discreetNotifications: Boolean = false,
     // Security & 4-Digit Passcode
@@ -195,16 +217,26 @@ class SettingsRepository(private val context: Context) {
         val THEME_ID = stringPreferencesKey("theme_id_v2")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset_v2")
         val FORCE_DARK_WEBPAGES = booleanPreferencesKey("force_dark_webpages")
+        val DARK_MODE_EXCLUDED = stringSetPreferencesKey("dark_mode_excluded_hosts")
+        val DARK_MODE_FORCED = stringSetPreferencesKey("dark_mode_forced_hosts")
         val BOTTOM_BAR_AUTO_HIDE = booleanPreferencesKey("bottom_bar_auto_hide")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val ADBLOCK_WHITELIST = stringSetPreferencesKey("adblock_whitelist")
         val KEEP_SAFESEARCH_OFF = booleanPreferencesKey("keep_google_safesearch_off")
         val HOME_PAGE_URL = stringPreferencesKey("home_page_url")
+        val HOME_LOGO_ONLY = booleanPreferencesKey("home_logo_only_mode")
+        val HOME_SPEED_DIAL_COLS = intPreferencesKey("home_speed_dial_columns")
+        val HOME_SPEED_DIAL_ROWS = intPreferencesKey("home_speed_dial_rows")
+        val HOME_SHOW_FREQ_VISITED = booleanPreferencesKey("home_show_frequently_visited")
+        val HOME_SHOW_LABELS = booleanPreferencesKey("home_show_shortcut_labels")
         val SEEK_INTERVAL = intPreferencesKey("seek_interval_seconds")
         val AUTO_OPEN_NATIVE_PLAYER = booleanPreferencesKey("auto_open_native_player")
         val BACKGROUND_AUDIO = booleanPreferencesKey("background_audio_playback")
+        val PARALLEL_DL_ENABLED = booleanPreferencesKey("parallel_downloading_enabled")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
+        val MULTI_THREADED_DL_ENABLED = booleanPreferencesKey("multi_threaded_downloading_enabled")
         val DOWNLOAD_THREAD_COUNT = intPreferencesKey("download_thread_count")
+        val VAULT_GRID_MODE = stringPreferencesKey("vault_grid_mode")
         val SHOW_PUBLIC_DOWNLOADS = booleanPreferencesKey("show_public_downloads_in_menus")
         val DISCREET_NOTIFICATIONS = booleanPreferencesKey("discreet_notifications")
         val PASSCODE_ENABLED = booleanPreferencesKey("passcode_enabled")
@@ -224,17 +256,28 @@ class SettingsRepository(private val context: Context) {
             accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() }
                 ?: AccentPreset.ICE_SILVER,
             forceDarkWebpages = prefs[Keys.FORCE_DARK_WEBPAGES] ?: true,
+            darkModeExcludedHosts = prefs[Keys.DARK_MODE_EXCLUDED] ?: emptySet(),
+            darkModeForcedHosts = prefs[Keys.DARK_MODE_FORCED] ?: emptySet(),
             bottomBarAutoHide = prefs[Keys.BOTTOM_BAR_AUTO_HIDE] ?: true,
             adBlockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
             adBlockWhitelistedHosts = prefs[Keys.ADBLOCK_WHITELIST] ?: emptySet(),
             keepGoogleSafeSearchOff = prefs[Keys.KEEP_SAFESEARCH_OFF] ?: true,
             homePageUrl = prefs[Keys.HOME_PAGE_URL] ?: SmartUrlUtils.HOME_URL,
             searchEngineUrl = SmartUrlUtils.DEFAULT_SEARCH_ENGINE,
+            homeLogoOnlyMode = prefs[Keys.HOME_LOGO_ONLY] ?: false,
+            homeSpeedDialColumns = (prefs[Keys.HOME_SPEED_DIAL_COLS] ?: 4).coerceIn(3, 6),
+            homeSpeedDialRows = (prefs[Keys.HOME_SPEED_DIAL_ROWS] ?: 0).coerceIn(0, 4),
+            homeShowFrequentlyVisited = prefs[Keys.HOME_SHOW_FREQ_VISITED] ?: true,
+            homeShowShortcutLabels = prefs[Keys.HOME_SHOW_LABELS] ?: true,
             seekIntervalSeconds = prefs[Keys.SEEK_INTERVAL] ?: 10,
             autoOpenNativePlayer = prefs[Keys.AUTO_OPEN_NATIVE_PLAYER] ?: false,
             backgroundAudioPlayback = prefs[Keys.BACKGROUND_AUDIO] ?: true,
+            parallelDownloadingEnabled = prefs[Keys.PARALLEL_DL_ENABLED] ?: true,
             maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 3).coerceIn(1, 5),
+            multiThreadedDownloadingEnabled = prefs[Keys.MULTI_THREADED_DL_ENABLED] ?: true,
             downloadThreadCount = (prefs[Keys.DOWNLOAD_THREAD_COUNT] ?: 8).coerceIn(4, 8),
+            vaultGridMode = prefs[Keys.VAULT_GRID_MODE]?.let { runCatching { VaultGridMode.valueOf(it) }.getOrNull() }
+                ?: VaultGridMode.AUTO,
             showPublicDownloadsInMenus = prefs[Keys.SHOW_PUBLIC_DOWNLOADS] ?: false,
             discreetNotifications = prefs[Keys.DISCREET_NOTIFICATIONS] ?: false,
             passcodeEnabled = prefs[Keys.PASSCODE_ENABLED] ?: false,
@@ -258,15 +301,23 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHomePageUrl(url: String) = edit {
         it[Keys.HOME_PAGE_URL] = url.trim().ifBlank { SmartUrlUtils.HOME_URL }
     }
+    suspend fun setHomeLogoOnlyMode(enabled: Boolean) = edit { it[Keys.HOME_LOGO_ONLY] = enabled }
+    suspend fun setHomeSpeedDialColumns(cols: Int) = edit { it[Keys.HOME_SPEED_DIAL_COLS] = cols.coerceIn(3, 6) }
+    suspend fun setHomeSpeedDialRows(rows: Int) = edit { it[Keys.HOME_SPEED_DIAL_ROWS] = rows.coerceIn(0, 4) }
+    suspend fun setHomeShowFrequentlyVisited(show: Boolean) = edit { it[Keys.HOME_SHOW_FREQ_VISITED] = show }
+    suspend fun setHomeShowShortcutLabels(show: Boolean) = edit { it[Keys.HOME_SHOW_LABELS] = show }
     suspend fun setSeekIntervalSeconds(seconds: Int) = edit { it[Keys.SEEK_INTERVAL] = seconds }
     suspend fun setAutoOpenNativePlayer(enabled: Boolean) = edit { it[Keys.AUTO_OPEN_NATIVE_PLAYER] = enabled }
     suspend fun setBackgroundAudioPlayback(enabled: Boolean) = edit { it[Keys.BACKGROUND_AUDIO] = enabled }
+    suspend fun setParallelDownloadingEnabled(enabled: Boolean) = edit { it[Keys.PARALLEL_DL_ENABLED] = enabled }
     suspend fun setMaxConcurrentDownloads(count: Int) = edit {
         it[Keys.MAX_CONCURRENT_DOWNLOADS] = count.coerceIn(1, 5)
     }
+    suspend fun setMultiThreadedDownloadingEnabled(enabled: Boolean) = edit { it[Keys.MULTI_THREADED_DL_ENABLED] = enabled }
     suspend fun setDownloadThreadCount(count: Int) = edit {
         it[Keys.DOWNLOAD_THREAD_COUNT] = count.coerceIn(4, 8)
     }
+    suspend fun setVaultGridMode(mode: VaultGridMode) = edit { it[Keys.VAULT_GRID_MODE] = mode.name }
     suspend fun setShowPublicDownloadsInMenus(show: Boolean) = edit {
         it[Keys.SHOW_PUBLIC_DOWNLOADS] = show
     }
@@ -307,15 +358,74 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun toggleSiteAdBlock(host: String) = edit { prefs ->
-        val clean = host.removePrefix("www.").lowercase()
+        val clean = normalizeHostInput(host)
         if (clean.isBlank()) return@edit
         val current = prefs[Keys.ADBLOCK_WHITELIST]?.toMutableSet() ?: mutableSetOf()
         if (clean in current) current.remove(clean) else current.add(clean)
         prefs[Keys.ADBLOCK_WHITELIST] = current
     }
 
+    suspend fun addAdBlockWhitelistHost(host: String) = edit { prefs ->
+        val clean = normalizeHostInput(host)
+        if (clean.isBlank()) return@edit
+        val current = prefs[Keys.ADBLOCK_WHITELIST]?.toMutableSet() ?: mutableSetOf()
+        current.add(clean)
+        prefs[Keys.ADBLOCK_WHITELIST] = current
+    }
+
+    suspend fun removeAdBlockWhitelistHost(host: String) = edit { prefs ->
+        val clean = normalizeHostInput(host)
+        val current = prefs[Keys.ADBLOCK_WHITELIST]?.toMutableSet() ?: mutableSetOf()
+        current.remove(clean)
+        prefs[Keys.ADBLOCK_WHITELIST] = current
+    }
+
     suspend fun clearAdBlockWhitelist() = edit {
         it[Keys.ADBLOCK_WHITELIST] = emptySet()
+    }
+
+    suspend fun excludeDarkModeHost(host: String) = edit { prefs ->
+        val clean = normalizeHostInput(host)
+        if (clean.isBlank()) return@edit
+        val ex = prefs[Keys.DARK_MODE_EXCLUDED]?.toMutableSet() ?: mutableSetOf()
+        val fo = prefs[Keys.DARK_MODE_FORCED]?.toMutableSet() ?: mutableSetOf()
+        ex.add(clean)
+        fo.remove(clean)
+        prefs[Keys.DARK_MODE_EXCLUDED] = ex
+        prefs[Keys.DARK_MODE_FORCED] = fo
+    }
+
+    suspend fun forceDarkModeHost(host: String) = edit { prefs ->
+        val clean = normalizeHostInput(host)
+        if (clean.isBlank()) return@edit
+        val ex = prefs[Keys.DARK_MODE_EXCLUDED]?.toMutableSet() ?: mutableSetOf()
+        val fo = prefs[Keys.DARK_MODE_FORCED]?.toMutableSet() ?: mutableSetOf()
+        fo.add(clean)
+        ex.remove(clean)
+        prefs[Keys.DARK_MODE_EXCLUDED] = ex
+        prefs[Keys.DARK_MODE_FORCED] = fo
+    }
+
+    suspend fun removeDarkModeRule(host: String) = edit { prefs ->
+        val clean = normalizeHostInput(host)
+        val ex = prefs[Keys.DARK_MODE_EXCLUDED]?.toMutableSet() ?: mutableSetOf()
+        val fo = prefs[Keys.DARK_MODE_FORCED]?.toMutableSet() ?: mutableSetOf()
+        ex.remove(clean)
+        fo.remove(clean)
+        prefs[Keys.DARK_MODE_EXCLUDED] = ex
+        prefs[Keys.DARK_MODE_FORCED] = fo
+    }
+
+    suspend fun clearDarkModeRules() = edit {
+        it[Keys.DARK_MODE_EXCLUDED] = emptySet()
+        it[Keys.DARK_MODE_FORCED] = emptySet()
+    }
+
+    private fun normalizeHostInput(raw: String): String {
+        val trimmed = raw.trim().lowercase()
+        if (trimmed.isBlank()) return ""
+        val extracted = SmartUrlUtils.extractHost(trimmed)
+        return extracted.ifBlank { trimmed }.removePrefix("www.").substringBefore('/').substringBefore('?')
     }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {

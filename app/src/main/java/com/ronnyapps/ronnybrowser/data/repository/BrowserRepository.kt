@@ -3,6 +3,7 @@ package com.ronnyapps.ronnybrowser.data.repository
 import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
 import com.ronnyapps.ronnybrowser.data.local.BookmarkDao
 import com.ronnyapps.ronnybrowser.data.local.BookmarkEntity
+import com.ronnyapps.ronnybrowser.data.local.FrequentlyVisitedSite
 import com.ronnyapps.ronnybrowser.data.local.HistoryDao
 import com.ronnyapps.ronnybrowser.data.local.HistoryEntity
 import com.ronnyapps.ronnybrowser.data.local.TabDao
@@ -24,6 +25,7 @@ class BrowserRepository(
     val speedDial: Flow<List<BookmarkEntity>> = bookmarkDao.observeSpeedDial()
     val bookmarkFolders: Flow<List<String>> = bookmarkDao.observeFolders()
     val history: Flow<List<HistoryEntity>> = historyDao.observeAll()
+    val frequentlyVisited: Flow<List<FrequentlyVisitedSite>> = historyDao.observeFrequentlyVisited()
 
     fun observeIsBookmarked(url: String): Flow<BookmarkEntity?> = bookmarkDao.observeByUrl(url)
 

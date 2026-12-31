@@ -28,10 +28,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import com.ronnyapps.ronnybrowser.data.repository.VaultGridMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
@@ -1003,6 +1005,11 @@ fun VaultCompoundFilterSheet(
     maxSliderMb: Float,
     matchingCount: Int,
     scrimColor: Color,
+    sortLabels: List<String> = listOf("Newest", "Name", "Size"),
+    selectedSortIndex: Int = 0,
+    onSelectSortIndex: (Int) -> Unit = {},
+    vaultGridMode: VaultGridMode = VaultGridMode.AUTO,
+    onChangeVaultGridMode: (VaultGridMode) -> Unit = {},
     onChangeFolderScope: (FolderScopeMode, Set<Long>) -> Unit,
     onChangeFileType: (VaultFileType) -> Unit,
     onChangeSizeRange: (SizeFilterRange) -> Unit,
@@ -1024,6 +1031,7 @@ fun VaultCompoundFilterSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
         ) {
@@ -1033,7 +1041,7 @@ fun VaultCompoundFilterSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Filter & Search Scope",
+                    "Download & Vault Settings",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -1044,6 +1052,60 @@ fun VaultCompoundFilterSheet(
             }
 
             Spacer(Modifier.height(10.dp))
+            Text(
+                "Sort Order",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                sortLabels.forEachIndexed { idx, label ->
+                    FilterChip(
+                        selected = selectedSortIndex == idx,
+                        onClick = { haptics.tick(); onSelectSortIndex(idx) },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
+                            selectedLabelColor = ext.accentPrimary
+                        )
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = ext.borderSubtle)
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                "Grid Layout",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VaultGridMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = vaultGridMode == mode,
+                        onClick = { haptics.tick(); onChangeVaultGridMode(mode) },
+                        label = { Text(mode.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
+                            selectedLabelColor = ext.accentPrimary
+                        )
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = ext.borderSubtle)
+            Spacer(Modifier.height(12.dp))
+
             Text(
                 "Folder Scope",
                 style = MaterialTheme.typography.labelLarge,

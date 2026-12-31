@@ -133,6 +133,8 @@ import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import com.ronnyapps.ronnybrowser.data.repository.VaultGridMode
+import com.ronnyapps.ronnybrowser.ui.components.DownloadPieProgress
 import com.ronnyapps.ronnybrowser.ui.components.RollingNumberText
 import com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController
 import com.ronnyapps.ronnybrowser.ui.components.StatusPillTone
@@ -161,6 +163,8 @@ private const val FOLDER_FILTER_PUBLIC = -99L
 fun VaultDownloadsScreen(
     showPublicDownloadsInMenus: Boolean,
     showThumbnails: Boolean = false,
+    vaultGridMode: VaultGridMode = VaultGridMode.AUTO,
+    onChangeVaultGridMode: (VaultGridMode) -> Unit = {},
     onToggleShowThumbnails: () -> Unit = {},
     initialTabQueue: Boolean = false,
     currentPageMedia: DetectedMedia? = null,
@@ -476,63 +480,71 @@ fun VaultDownloadsScreen(
                             )
                         }
                     }
-                    // Import local files to Vault (with automatic link recovery!)
-                    IconButton(onClick = {
-                        haptics.tap()
-                        importLauncher.launch(arrayOf("video/*", "audio/*"))
-                    }) {
-                        Icon(
-                            RonnyIcons.Download,
-                            contentDescription = "Import Files to Vault",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                     // Quick Eye-Icon Toggle for Vault Thumbnails (OFF by default for privacy)
-                    IconButton(onClick = {
-                        haptics.tap()
-                        onToggleShowThumbnails()
-                    }) {
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onToggleShowThumbnails()
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
                         Icon(
                             if (showThumbnails) RonnyIcons.Eye else RonnyIcons.EyeOff,
                             contentDescription = if (showThumbnails) "Hide Thumbnails" else "Show Thumbnails",
                             tint = if (showThumbnails) ext.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    IconButton(onClick = {
-                        haptics.tap()
-                        searchActive = !searchActive
-                        if (!searchActive) searchQueryFlow.value = ""
-                    }) {
+                    // Search icon & Download Settings (Tune) icon ALWAYS side-by-side!
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            searchActive = !searchActive
+                            if (!searchActive) searchQueryFlow.value = ""
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
                         Icon(
                             RonnyIcons.Search,
-                            "Search",
+                            contentDescription = "Search",
                             tint = if (searchActive) ext.accentPrimary else MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.size(20.dp)
                         )
                     }
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            filterSheetOpen = true
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            RonnyIcons.SlidersHorizontal,
+                            contentDescription = "Download & Vault Settings",
+                            tint = if (extraFilterCount > 0 || vaultGridMode != VaultGridMode.AUTO || sortMode != VaultSort.NEWEST) {
+                                ext.accentPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onBackground
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     Box {
-                        IconButton(onClick = { sortMenuOpen = true }) {
-                            Icon(RonnyIcons.ArrowUpDown, "Sort", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(20.dp))
+                        IconButton(
+                            onClick = { sortMenuOpen = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.MoreVert, "Vault Actions", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(20.dp))
                         }
                         DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                            VaultSort.entries.forEach { mode ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            mode.label,
-                                            color = if (sortMode == mode) ext.accentPrimary else MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = if (sortMode == mode) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        haptics.tick()
-                                        sortModeFlow.value = mode
-                                        sortMenuOpen = false
-                                    }
-                                )
-                            }
+                            DropdownMenuItem(
+                                text = { Text("New Folder") },
+                                leadingIcon = { Icon(RonnyIcons.FolderPlus, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    sortMenuOpen = false
+                                    showCreateFolderDialog = true
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Import Files to Vault") },
                                 leadingIcon = { Icon(RonnyIcons.Download, null, modifier = Modifier.size(18.dp)) },
@@ -541,10 +553,15 @@ fun VaultDownloadsScreen(
                                     importLauncher.launch(arrayOf("video/*", "audio/*"))
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("Sort & Grid Settings") },
+                                leadingIcon = { Icon(RonnyIcons.SlidersHorizontal, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    sortMenuOpen = false
+                                    filterSheetOpen = true
+                                }
+                            )
                         }
-                    }
-                    IconButton(onClick = { showCreateFolderDialog = true }) {
-                        Icon(RonnyIcons.FolderPlus, "New Folder", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -1050,21 +1067,22 @@ fun VaultDownloadsScreen(
                                 )
                             } else {
                                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                    val cols = when {
+                                    val cols = vaultGridMode.fixedColumns ?: when {
                                         maxWidth >= 840.dp -> 4
                                         maxWidth >= 600.dp -> 3
                                         else -> 2
                                     }
+                                    val isCompactMatrix = vaultGridMode.compactMatrix
                                     LazyVerticalGrid(
                                         columns = GridCells.Fixed(cols),
                                         contentPadding = PaddingValues(
-                                            start = 16.dp,
-                                            end = 16.dp,
+                                            start = if (isCompactMatrix) 10.dp else 16.dp,
+                                            end = if (isCompactMatrix) 10.dp else 16.dp,
                                             top = 8.dp,
                                             bottom = if (multiSelectActive) 104.dp else 32.dp
                                         ),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(if (isCompactMatrix) 6.dp else 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(if (isCompactMatrix) 6.dp else 12.dp),
                                         modifier = Modifier.fillMaxSize().navigationBarsPadding()
                                     ) {
                                         items(filteredEntries, key = { it.download.id }) { entry ->
@@ -1078,6 +1096,7 @@ fun VaultDownloadsScreen(
                                                 tags = entry.tags,
                                                 folderName = folderName,
                                                 showThumbnails = showThumbnails,
+                                                compactMatrix = isCompactMatrix,
                                                 selected = isSelected,
                                                 accent = ext.accentPrimary,
                                                 modifier = Modifier.animateItem(
@@ -1314,7 +1333,7 @@ fun VaultDownloadsScreen(
         )
     }
 
-    // Compound Filter & Multi-Folder Scope Sheet
+    // Download & Vault Settings Sheet (Sorting + 15x6 Grid + Folder Scope + Media Type + Size Filter)
     if (filterSheetOpen) {
         VaultCompoundFilterSheet(
             folders = folders,
@@ -1325,6 +1344,13 @@ fun VaultDownloadsScreen(
             maxSliderMb = maxSliderMb,
             matchingCount = filteredEntries.size,
             scrimColor = sheetScrim,
+            sortLabels = VaultSort.entries.map { it.label },
+            selectedSortIndex = sortMode.ordinal,
+            onSelectSortIndex = { idx ->
+                VaultSort.entries.getOrNull(idx)?.let { sortModeFlow.value = it }
+            },
+            vaultGridMode = vaultGridMode,
+            onChangeVaultGridMode = onChangeVaultGridMode,
             onChangeFolderScope = { mode, ids ->
                 folderScopeModeFlow.value = mode
                 specificFolderIdsFlow.value = ids
@@ -1728,6 +1754,7 @@ private fun VaultVideoCard(
     tags: List<TagEntity>,
     folderName: String,
     showThumbnails: Boolean,
+    compactMatrix: Boolean = false,
     selected: Boolean,
     accent: Color,
     modifier: Modifier = Modifier,
@@ -1766,7 +1793,7 @@ private fun VaultVideoCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 10f)
+                .aspectRatio(if (compactMatrix) 1f else 16f / 10f)
                 .background(
                     if (showThumbnails) Color(0xFF0A0C12)
                     else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1781,11 +1808,13 @@ private fun VaultVideoCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
-                )
+                if (!compactMatrix) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
+                    )
+                }
             } else {
                 // Discreet monochrome file placeholder (thumbnails hidden by default)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1793,9 +1822,9 @@ private fun VaultVideoCard(
                         if (isAudio) Icons.Rounded.Audiotrack else RonnyIcons.Video,
                         null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(if (compactMatrix) 20.dp else 32.dp)
                     )
-                    if (!showThumbnails && !isAudio) {
+                    if (!compactMatrix && !showThumbnails && !isAudio) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "Preview hidden",
@@ -1805,21 +1834,23 @@ private fun VaultVideoCard(
                     }
                 }
             }
-            Text(
-                item.extension.uppercase(),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (showThumbnails) badgeInk else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(
-                        if (showThumbnails) Color(0xB3000000)
-                        else MaterialTheme.colorScheme.surfaceContainer
-                    )
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+            if (!compactMatrix) {
+                Text(
+                    item.extension.uppercase(),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (showThumbnails) badgeInk else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (showThumbnails) Color(0xB3000000)
+                            else MaterialTheme.colorScheme.surfaceContainer
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
             if (selected) {
                 Icon(
                     RonnyIcons.CheckCircle,
@@ -1827,13 +1858,13 @@ private fun VaultVideoCard(
                     tint = accent,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(22.dp)
+                        .padding(if (compactMatrix) 3.dp else 6.dp)
+                        .size(if (compactMatrix) 16.dp else 22.dp)
                         .clip(CircleShape)
                         .background(Color(0xCC060B14))
                 )
             }
-            if (item.durationMs > 0L) {
+            if (!compactMatrix && item.durationMs > 0L) {
                 Text(
                     FormatUtils.formatDuration(item.durationMs),
                     fontSize = 10.sp,
@@ -1852,145 +1883,147 @@ private fun VaultVideoCard(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        item.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "${FormatUtils.formatBytes(item.totalBytes)} • $folderName",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.MoreVert, "More", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Play") },
-                            leadingIcon = { Icon(RonnyIcons.Play, null, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuOpen = false; onClick() }
-                        )
-                        if (!srcPageUrl.isNullOrBlank()) {
-                            DropdownMenuItem(
-                                text = { Text("Open Source Page") },
-                                leadingIcon = { Icon(RonnyIcons.Share, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuOpen = false; onOpenSourcePage() }
-                            )
-                        }
-                        if (!dlUrl.isNullOrBlank()) {
-                            DropdownMenuItem(
-                                text = { Text("Copy Download Link") },
-                                leadingIcon = { Icon(RonnyIcons.Copy, null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    menuOpen = false
-                                    copyToClipboard(context, "Download Link", dlUrl)
-                                    haptics.confirm()
-                                    RonnyStatusPillController.show(
-                                        message = "Download link copied",
-                                        icon = RonnyIcons.Copy,
-                                        tone = StatusPillTone.ACCENT
-                                    )
-                                }
-                            )
-                        }
-                        if (!srcPageUrl.isNullOrBlank()) {
-                            DropdownMenuItem(
-                                text = { Text("Copy Source Page Link") },
-                                leadingIcon = { Icon(RonnyIcons.Copy, null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    menuOpen = false
-                                    copyToClipboard(context, "Source Page Link", srcPageUrl)
-                                    haptics.confirm()
-                                    RonnyStatusPillController.show(
-                                        message = "Source page link copied",
-                                        icon = RonnyIcons.Copy,
-                                        tone = StatusPillTone.ACCENT
-                                    )
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("File Info / Details") },
-                            leadingIcon = { Icon(RonnyIcons.Info, null, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuOpen = false; onShowInfo() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Assign Tags") },
-                            leadingIcon = { Icon(RonnyIcons.Tag, null, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuOpen = false; onAssignTags() }
-                        )
-                        if (!isAudio) {
-                            DropdownMenuItem(
-                                text = { Text("Set Custom Thumbnail") },
-                                leadingIcon = { Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp)) },
-                                onClick = { menuOpen = false; onSetCustomThumbnail() }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Rename") },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuOpen = false; onRename() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move to Folder") },
-                            leadingIcon = { Icon(RonnyIcons.Folder, null, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuOpen = false; onMove() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Export to Public Downloads") },
-                            leadingIcon = { Icon(RonnyIcons.Upload, null, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuOpen = false; onExportPublic() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(RonnyIcons.Trash, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
-                            onClick = { menuOpen = false; onDelete() }
-                        )
-                    }
-                }
-            }
-            if (tags.isNotEmpty()) {
-                Spacer(Modifier.height(5.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    tags.take(2).forEach { tag ->
-                        VaultTagPill(
-                            tag = tag,
-                            fallbackAccent = accent,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
-                    if (tags.size > 2) {
+        if (!compactMatrix) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "+${tags.size - 2}",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accent,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(accent.copy(alpha = 0.14f))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                            item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            "${FormatUtils.formatBytes(item.totalBytes)} • $folderName",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.MoreVert, "More", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Play") },
+                                leadingIcon = { Icon(RonnyIcons.Play, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onClick() }
+                            )
+                            if (!srcPageUrl.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Open Source Page") },
+                                    leadingIcon = { Icon(RonnyIcons.Share, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = { menuOpen = false; onOpenSourcePage() }
+                                )
+                            }
+                            if (!dlUrl.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy Download Link") },
+                                    leadingIcon = { Icon(RonnyIcons.Copy, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        copyToClipboard(context, "Download Link", dlUrl)
+                                        haptics.confirm()
+                                        RonnyStatusPillController.show(
+                                            message = "Download link copied",
+                                            icon = RonnyIcons.Copy,
+                                            tone = StatusPillTone.ACCENT
+                                        )
+                                    }
+                                )
+                            }
+                            if (!srcPageUrl.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy Source Page Link") },
+                                    leadingIcon = { Icon(RonnyIcons.Copy, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        copyToClipboard(context, "Source Page Link", srcPageUrl)
+                                        haptics.confirm()
+                                        RonnyStatusPillController.show(
+                                            message = "Source page link copied",
+                                            icon = RonnyIcons.Copy,
+                                            tone = StatusPillTone.ACCENT
+                                        )
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("File Info / Details") },
+                                leadingIcon = { Icon(RonnyIcons.Info, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onShowInfo() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Assign Tags") },
+                                leadingIcon = { Icon(RonnyIcons.Tag, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onAssignTags() }
+                            )
+                            if (!isAudio) {
+                                DropdownMenuItem(
+                                    text = { Text("Set Custom Thumbnail") },
+                                    leadingIcon = { Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = { menuOpen = false; onSetCustomThumbnail() }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Rename") },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onRename() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move to Folder") },
+                                leadingIcon = { Icon(RonnyIcons.Folder, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onMove() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export to Device Downloads") },
+                                leadingIcon = { Icon(RonnyIcons.Upload, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onExportPublic() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(RonnyIcons.Trash, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onDelete() }
+                            )
+                        }
+                    }
+                }
+                if (tags.isNotEmpty()) {
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        tags.take(2).forEach { tag ->
+                            VaultTagPill(
+                                tag = tag,
+                                fallbackAccent = accent,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        if (tags.size > 2) {
+                            Text(
+                                "+${tags.size - 2}",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(accent.copy(alpha = 0.14f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2130,12 +2163,27 @@ private fun QueueDownloadRow(
             }
         }
         Spacer(Modifier.height(8.dp))
-        LinearProgressIndicator(
-            progress = { item.progress.coerceIn(0f, 1f) },
-            color = if (status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else accent,
-            trackColor = accent.copy(alpha = 0.16f),
-            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (status != DownloadStatus.FAILED) {
+                DownloadPieProgress(
+                    progress = item.progress,
+                    accentColor = accent,
+                    size = 22.dp,
+                    trackAlpha = 0.18f,
+                    fillAlpha = 0.92f
+                )
+            }
+            LinearProgressIndicator(
+                progress = { item.progress.coerceIn(0f, 1f) },
+                color = if (status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else accent,
+                trackColor = accent.copy(alpha = 0.16f),
+                modifier = Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp))
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(

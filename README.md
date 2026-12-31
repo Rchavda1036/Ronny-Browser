@@ -6,9 +6,9 @@ A production-grade, **offline-first, ad-free, private** native Android web brows
 
 ## Direct APK Download
 
-[![Download Latest APK](https://img.shields.io/badge/Download-RonnyBrowser--latest.apk-E2E8F0?style=for-the-badge&logo=android&logoColor=050507)](https://github.com/Rchavda1036/Ronny-Browser/releases/latest/download/RonnyBrowser-latest.apk)
+[![Download Latest Release](https://img.shields.io/badge/Download-Latest%20Versioned%20APK-E2E8F0?style=for-the-badge&logo=android&logoColor=050507)](https://github.com/Rchavda1036/Ronny-Browser/releases/latest)
 
-- **Latest signed APK:** [`releases/latest/download/RonnyBrowser-latest.apk`](https://github.com/Rchavda1036/Ronny-Browser/releases/latest/download/RonnyBrowser-latest.apk)
+- **Latest signed versioned APK:** [`releases/latest`](https://github.com/Rchavda1036/Ronny-Browser/releases/latest) (e.g., `RonnyBrowser-v1.9.apk`)
 - **Package ID:** `com.ronnyapps.ronnybrowser`
 - **Target:** Android 8.0+ (`minSdk = 26`, `targetSdk = 35`, `compileSdk = 36`) — adaptive phone & tablet layouts.
 - Consistent signing keystore (`signing/ronny-browser-release.jks`, overridable via GitHub Secrets) so every release upgrades cleanly in place.

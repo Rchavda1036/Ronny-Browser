@@ -1,9 +1,9 @@
 package com.ronnyapps.ronnybrowser.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,21 +20,18 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pin
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,6 +80,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     settings: BrowserSettings,
+    activeHost: String = "",
     onBack: () -> Unit,
     onClearData: (history: Boolean, cacheAndCookies: Boolean) -> Unit
 ) {
@@ -98,6 +96,8 @@ fun SettingsScreen(
     var showHomeDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var activePasscodeMode by remember { mutableStateOf<PasscodeMode?>(null) }
+    var adWhitelistInput by remember { mutableStateOf("") }
+    var darkRuleInput by remember { mutableStateOf("") }
 
     val biometricSupported = remember(context) { PasscodeManager.isBiometricAvailable(context) }
 
@@ -175,7 +175,7 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                // 1. General (incl. Keep Google SafeSearch Off!)
+                // 1. General
                 item {
                     SettingsGroupCard("General") {
                         SettingRowItem(
@@ -189,34 +189,99 @@ fun SettingsScreen(
                             checked = settings.keepGoogleSafeSearchOff,
                             onCheckedChange = { v -> scope.launch { repo.setKeepGoogleSafeSearchOff(v) } }
                         )
-                        HorizontalDivider(color = ext.borderSubtle)
+                    }
+                }
+
+                // 2. Home Page Customization (Dedicated Section)
+                item {
+                    SettingsGroupCard("Home Page") {
                         SettingRowItem(
-                            title = "Home Page",
+                            title = "Home Page URL",
                             subtitle = settings.homePageUrl,
                             onClick = { showHomeDialog = true }
                         )
                         HorizontalDivider(color = ext.borderSubtle)
                         SettingSwitchItem(
-                            title = "Ad & Tracker Blocker",
-                            subtitle = "Strips popups, ad overlays, and redirect traps",
-                            checked = settings.adBlockEnabled,
-                            onCheckedChange = { v -> scope.launch { repo.setAdBlockEnabled(v) } }
+                            title = "Logo-Only / Minimal Mode",
+                            subtitle = "Shows only the Ronny logo & search bar, hiding all shortcuts",
+                            checked = settings.homeLogoOnlyMode,
+                            onCheckedChange = { v -> scope.launch { repo.setHomeLogoOnlyMode(v) } }
                         )
-                        if (settings.adBlockWhitelistedHosts.isNotEmpty()) {
+                        if (!settings.homeLogoOnlyMode) {
                             HorizontalDivider(color = ext.borderSubtle)
-                            SettingRowItem(
-                                title = "Reset Site Exceptions",
-                                subtitle = "${settings.adBlockWhitelistedHosts.size} whitelisted site(s)",
-                                onClick = {
-                                    scope.launch { repo.clearAdBlockWhitelist() }
-                                    RonnyStatusPillController.show("Ad-blocker whitelist cleared", RonnyIcons.Shield, StatusPillTone.ACCENT)
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Text(
+                                    "Speed Dial Columns",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(3, 4, 5, 6).forEach { cols ->
+                                        FilterChip(
+                                            selected = settings.homeSpeedDialColumns == cols,
+                                            onClick = {
+                                                haptics.tick()
+                                                scope.launch { repo.setHomeSpeedDialColumns(cols) }
+                                            },
+                                            label = { Text("$cols Col") },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
+                                                selectedLabelColor = ext.accentPrimary
+                                            )
+                                        )
+                                    }
                                 }
+                            }
+                            HorizontalDivider(color = ext.borderSubtle)
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Text(
+                                    "Speed Dial Rows",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(0, 1, 2, 3, 4).forEach { rows ->
+                                        FilterChip(
+                                            selected = settings.homeSpeedDialRows == rows,
+                                            onClick = {
+                                                haptics.tick()
+                                                scope.launch { repo.setHomeSpeedDialRows(rows) }
+                                            },
+                                            label = { Text(if (rows == 0) "All" else "$rows Row${if (rows == 1) "" else "s"}") },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
+                                                selectedLabelColor = ext.accentPrimary
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = ext.borderSubtle)
+                            SettingSwitchItem(
+                                title = "Frequently Visited Sites",
+                                subtitle = "Show top visited sites below Speed Dial",
+                                checked = settings.homeShowFrequentlyVisited,
+                                onCheckedChange = { v -> scope.launch { repo.setHomeShowFrequentlyVisited(v) } }
+                            )
+                            HorizontalDivider(color = ext.borderSubtle)
+                            SettingSwitchItem(
+                                title = "Show Shortcut Labels",
+                                subtitle = "Display site names under Speed Dial & Frequently Visited icons",
+                                checked = settings.homeShowShortcutLabels,
+                                onCheckedChange = { v -> scope.launch { repo.setHomeShowShortcutLabels(v) } }
                             )
                         }
                     }
                 }
 
-                // 2. Appearance — 10 Curated Themes + 8 Accent Colors + Tactile Haptics
+                // 3. Appearance — 10 Curated Themes + 8 Accent Colors + Natural Website Dark Mode
                 item {
                     SettingsGroupCard("Appearance") {
                         Text(
@@ -327,12 +392,137 @@ fun SettingsScreen(
 
                         HorizontalDivider(color = ext.borderSubtle)
 
+                        // Website Dark Mode Master + Per-Site Rules (Exclude / Force Apply)
                         SettingSwitchItem(
-                            title = "Force Dark Mode on Webpages",
-                            subtitle = "Darkens bright sites while keeping videos & images crisp",
+                            title = "Website Dark Mode",
+                            subtitle = "Uses native dark themes (YouTube, GitHub) & soft charcoal fallback without double-inverting",
                             checked = settings.forceDarkWebpages,
+                            leadingIcon = RonnyIcons.Moon,
                             onCheckedChange = { v -> scope.launch { repo.setForceDarkWebpages(v) } }
                         )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Per-Site Dark Mode Rules",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (activeHost.isNotBlank()) {
+                                val isEx = activeHost in settings.darkModeExcludedHosts
+                                val isFo = activeHost in settings.darkModeForcedHosts
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = isEx,
+                                        onClick = {
+                                            haptics.tick()
+                                            scope.launch {
+                                                if (isEx) repo.removeDarkModeRule(activeHost)
+                                                else repo.excludeDarkModeHost(activeHost)
+                                            }
+                                        },
+                                        label = { Text("Exclude $activeHost", fontSize = 12.sp) }
+                                    )
+                                    FilterChip(
+                                        selected = isFo,
+                                        onClick = {
+                                            haptics.tick()
+                                            scope.launch {
+                                                if (isFo) repo.removeDarkModeRule(activeHost)
+                                                else repo.forceDarkModeHost(activeHost)
+                                            }
+                                        },
+                                        label = { Text("Force Dark $activeHost", fontSize = 12.sp) }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = darkRuleInput,
+                                    onValueChange = { darkRuleInput = it },
+                                    placeholder = { Text("example.com", fontSize = 13.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    enabled = darkRuleInput.isNotBlank(),
+                                    onClick = {
+                                        haptics.confirm()
+                                        val h = darkRuleInput
+                                        darkRuleInput = ""
+                                        scope.launch { repo.excludeDarkModeHost(h) }
+                                    }
+                                ) { Text("Exclude", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                TextButton(
+                                    enabled = darkRuleInput.isNotBlank(),
+                                    onClick = {
+                                        haptics.confirm()
+                                        val h = darkRuleInput
+                                        darkRuleInput = ""
+                                        scope.launch { repo.forceDarkModeHost(h) }
+                                    }
+                                ) { Text("Force", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ext.accentPrimary) }
+                            }
+                            val allRules = remember(settings.darkModeExcludedHosts, settings.darkModeForcedHosts) {
+                                (settings.darkModeExcludedHosts.map { it to false } +
+                                    settings.darkModeForcedHosts.map { it to true }).sortedBy { it.first }
+                            }
+                            allRules.forEach { (host, forced) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        host,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        if (forced) "Force Dark" else "Excluded",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (forced) ext.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                                            .clickable {
+                                                haptics.tick()
+                                                scope.launch {
+                                                    if (forced) repo.excludeDarkModeHost(host) else repo.forceDarkModeHost(host)
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            scope.launch { repo.removeDarkModeRule(host) }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(RonnyIcons.Close, "Remove rule", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
 
                         HorizontalDivider(color = ext.borderSubtle)
 
@@ -355,7 +545,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 3. Security & 4-Digit Passcode
+                // 4. Security & 4-Digit Passcode
                 item {
                     SettingsGroupCard("Security & Passcode") {
                         SettingSwitchItem(
@@ -415,7 +605,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4. Video Player
+                // 5. Video Player
                 item {
                     SettingsGroupCard("Video Player") {
                         Text(
@@ -457,64 +647,101 @@ fun SettingsScreen(
                     }
                 }
 
-                // 5. Downloads & Vault
+                // 6. Downloads & Vault (Granular Speed Controls!)
                 item {
                     SettingsGroupCard("Downloads & Vault") {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Max Concurrent Downloads", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-                                Text("${settings.maxConcurrentDownloads}", color = ext.accentPrimary, fontWeight = FontWeight.Bold)
-                            }
-                            Slider(
-                                value = settings.maxConcurrentDownloads.toFloat(),
-                                onValueChange = { v ->
-                                    val next = v.toInt()
-                                    if (next != settings.maxConcurrentDownloads) {
-                                        haptics.tick()
-                                        scope.launch { repo.setMaxConcurrentDownloads(next) }
-                                    }
-                                },
-                                valueRange = 1f..5f,
-                                steps = 3,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = ext.accentPrimary,
-                                    activeTrackColor = ext.accentPrimary
+                        SettingSwitchItem(
+                            title = "Parallel Downloading",
+                            subtitle = "Download multiple queued files simultaneously",
+                            checked = settings.parallelDownloadingEnabled,
+                            onCheckedChange = { v -> scope.launch { repo.setParallelDownloadingEnabled(v) } }
+                        )
+                        if (settings.parallelDownloadingEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Max Concurrent Downloads",
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                            )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                ) {
+                                    IconButton(
+                                        enabled = settings.maxConcurrentDownloads > 1,
+                                        onClick = {
+                                            haptics.tick()
+                                            scope.launch { repo.setMaxConcurrentDownloads(settings.maxConcurrentDownloads - 1) }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Text("-", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                    Text(
+                                        "${settings.maxConcurrentDownloads}",
+                                        fontWeight = FontWeight.Bold,
+                                        color = ext.accentPrimary,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                    IconButton(
+                                        enabled = settings.maxConcurrentDownloads < 5,
+                                        onClick = {
+                                            haptics.tick()
+                                            scope.launch { repo.setMaxConcurrentDownloads(settings.maxConcurrentDownloads + 1) }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                    }
+                                }
+                            }
                         }
                         HorizontalDivider(color = ext.borderSubtle)
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Download Threads (Speed)", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-                                Text("${settings.downloadThreadCount} threads", color = ext.accentPrimary, fontWeight = FontWeight.Bold)
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "Multi-threaded byte-range chunking with dynamic work-stealing & zero-copy writes",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Slider(
-                                value = settings.downloadThreadCount.toFloat(),
-                                onValueChange = { v ->
-                                    val next = v.toInt().coerceIn(4, 8)
-                                    if (next != settings.downloadThreadCount) {
-                                        haptics.tick()
-                                        scope.launch { repo.setDownloadThreadCount(next) }
-                                    }
-                                },
-                                valueRange = 4f..8f,
-                                steps = 3,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = ext.accentPrimary,
-                                    activeTrackColor = ext.accentPrimary
+                        SettingSwitchItem(
+                            title = "Multi-Threaded Downloading",
+                            subtitle = "Split a single file into parallel byte-range chunks with dynamic work-stealing",
+                            checked = settings.multiThreadedDownloadingEnabled,
+                            onCheckedChange = { v -> scope.launch { repo.setMultiThreadedDownloadingEnabled(v) } }
+                        )
+                        if (settings.multiThreadedDownloadingEnabled) {
+                            Column(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Threads per File", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.downloadThreadCount} threads", color = ext.accentPrimary, fontWeight = FontWeight.Bold)
+                                }
+                                Slider(
+                                    value = settings.downloadThreadCount.toFloat(),
+                                    onValueChange = { v ->
+                                        val next = v.toInt().coerceIn(4, 8)
+                                        if (next != settings.downloadThreadCount) {
+                                            haptics.tick()
+                                            scope.launch { repo.setDownloadThreadCount(next) }
+                                        }
+                                    },
+                                    valueRange = 4f..8f,
+                                    steps = 3,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = ext.accentPrimary,
+                                        activeTrackColor = ext.accentPrimary
+                                    )
                                 )
-                            )
+                            }
                         }
                         HorizontalDivider(color = ext.borderSubtle)
                         SettingSwitchItem(
                             title = "Show Public Phone Downloads in Folder/Move Menu",
-                            subtitle = "OFF by default to prevent accidental moves from Private Vault to public Gallery",
+                            subtitle = "OFF by default to prevent accidental moves from Private Vault to public Gallery (explicit Export stays in each file's 3-dot menu)",
                             checked = settings.showPublicDownloadsInMenus,
                             onCheckedChange = { v -> scope.launch { repo.setShowPublicDownloadsInMenus(v) } }
                         )
@@ -549,9 +776,115 @@ fun SettingsScreen(
                     }
                 }
 
-                // 6. Privacy & Security
+                // 7. Privacy & Ad-Blocker (Dedicated Whitelist Manager!)
                 item {
-                    SettingsGroupCard("Privacy & Security") {
+                    SettingsGroupCard("Privacy & Ad-Blocker") {
+                        SettingSwitchItem(
+                            title = "Stealth Ad & Tracker Blocker",
+                            subtitle = "ON by default • silent 200 OK stubs & anti-adblock detector defuser",
+                            checked = settings.adBlockEnabled,
+                            leadingIcon = RonnyIcons.ShieldFilled,
+                            onCheckedChange = { v -> scope.launch { repo.setAdBlockEnabled(v) } }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Whitelisted Sites (${settings.adBlockWhitelistedHosts.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (settings.adBlockWhitelistedHosts.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            scope.launch { repo.clearAdBlockWhitelist() }
+                                            RonnyStatusPillController.show("Ad-blocker whitelist cleared", RonnyIcons.ShieldFilled, StatusPillTone.ACCENT)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) { Text("Clear All", fontSize = 12.sp) }
+                                }
+                            }
+                            if (activeHost.isNotBlank()) {
+                                val whitelisted = activeHost in settings.adBlockWhitelistedHosts
+                                FilterChip(
+                                    selected = whitelisted,
+                                    onClick = {
+                                        haptics.tick()
+                                        scope.launch { repo.toggleSiteAdBlock(activeHost) }
+                                    },
+                                    label = {
+                                        Text(
+                                            if (whitelisted) "Re-enable Ad-Block on $activeHost" else "Whitelist current: $activeHost",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = adWhitelistInput,
+                                    onValueChange = { adWhitelistInput = it },
+                                    placeholder = { Text("Add domain (e.g. site.com)", fontSize = 13.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    enabled = adWhitelistInput.isNotBlank(),
+                                    onClick = {
+                                        haptics.confirm()
+                                        val h = adWhitelistInput
+                                        adWhitelistInput = ""
+                                        scope.launch { repo.addAdBlockWhitelistHost(h) }
+                                    }
+                                ) { Text("Add", fontWeight = FontWeight.Bold, color = ext.accentPrimary) }
+                            }
+                            settings.adBlockWhitelistedHosts.sorted().forEach { host ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(RonnyIcons.ShieldOff, null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        host,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            scope.launch { repo.removeAdBlockWhitelistHost(host) }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(RonnyIcons.Close, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = ext.borderSubtle)
                         SettingSwitchItem(
                             title = "Hide Content in Recent Apps",
                             subtitle = "Covers Recent Apps previews with the Ronny logo while keeping screenshots & screen recording allowed",

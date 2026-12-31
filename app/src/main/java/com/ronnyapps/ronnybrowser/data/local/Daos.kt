@@ -47,10 +47,29 @@ interface BookmarkDao {
     suspend fun count(): Int
 }
 
+data class FrequentlyVisitedSite(
+    val url: String,
+    val title: String,
+    val visitCount: Int,
+    val lastVisited: Long
+)
+
 @Dao
 interface HistoryDao {
     @Query("SELECT * FROM history ORDER BY visitedAt DESC LIMIT 500")
     fun observeAll(): Flow<List<HistoryEntity>>
+
+    @Query(
+        """
+        SELECT url, title, COUNT(*) AS visitCount, MAX(visitedAt) AS lastVisited
+        FROM history
+        WHERE url LIKE 'http%'
+        GROUP BY url
+        ORDER BY visitCount DESC, lastVisited DESC
+        LIMIT 16
+        """
+    )
+    fun observeFrequentlyVisited(): Flow<List<FrequentlyVisitedSite>>
 
     @Query("SELECT * FROM history WHERE title LIKE '%' || :query || '%' OR url LIKE '%' || :query || '%' GROUP BY url ORDER BY MAX(visitedAt) DESC LIMIT 10")
     suspend fun searchUnique(query: String): List<HistoryEntity>

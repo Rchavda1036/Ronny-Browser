@@ -14,12 +14,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -142,6 +145,7 @@ import com.ronnyapps.ronnybrowser.media.MediaKind
 import com.ronnyapps.ronnybrowser.media.MediaSniffer
 import com.ronnyapps.ronnybrowser.player.PlayerActivity
 import com.ronnyapps.ronnybrowser.player.WebFullscreenOverlay
+import com.ronnyapps.ronnybrowser.ui.components.DownloadPieProgress
 import com.ronnyapps.ronnybrowser.ui.components.MediaDownloadSheet
 import com.ronnyapps.ronnybrowser.ui.components.RollingNumberText
 import com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController
@@ -189,6 +193,7 @@ fun BrowserScreen(
     val speedDial by viewModel.speedDial.collectAsState()
     val bookmarkFolders by viewModel.bookmarkFolders.collectAsState()
     val history by viewModel.history.collectAsState()
+    val frequentlyVisited by viewModel.frequentlyVisited.collectAsState()
     val vaultFolders by viewModel.vaultFolders.collectAsState()
     val suggestions by viewModel.suggestions.collectAsState()
     val barsVisible by viewModel.barsVisible.collectAsState()
@@ -207,6 +212,7 @@ fun BrowserScreen(
     var quickThemeSheetOpen by remember { mutableStateOf(false) }
     var mediaSheetOpen by remember { mutableStateOf(false) }
     var showBookmarkEditor by remember { mutableStateOf(false) }
+    var shareCopyExpanded by remember { mutableStateOf(false) }
 
     val anySheetOpen by remember {
         derivedStateOf { ronnySheetOpen || quickThemeSheetOpen || mediaSheetOpen }
@@ -228,8 +234,8 @@ fun BrowserScreen(
         !isHome && bookmarks.any { it.url == activeUrl }
     }
     val activeHost = remember(activeUrl) { SmartUrlUtils.extractHost(activeUrl) }
-    val siteAdBlockEnabled = remember(settings, activeHost) {
-        settings.adBlockEnabled && (activeHost.isBlank() || activeHost !in settings.adBlockWhitelistedHosts)
+    val siteAdBlockEnabled = remember(settings, activeUrl) {
+        settings.adBlockEnabled && !viewModel.adBlocker.isSiteWhitelisted(activeUrl, settings.adBlockWhitelistedHosts)
     }
     val isDownloadBlockedSite = remember(activeUrl) {
         MediaSniffer.isDownloadBlockedUrl(activeUrl)
@@ -365,6 +371,10 @@ fun BrowserScreen(
                         VaultDownloadsScreen(
                             showPublicDownloadsInMenus = settings.showPublicDownloadsInMenus,
                             showThumbnails = settings.showVaultThumbnails,
+                            vaultGridMode = settings.vaultGridMode,
+                            onChangeVaultGridMode = { mode ->
+                                scope.launch { viewModel.settingsRepo.setVaultGridMode(mode) }
+                            },
                             onToggleShowThumbnails = {
                                 scope.launch {
                                     viewModel.settingsRepo.setShowVaultThumbnails(!settings.showVaultThumbnails)
@@ -407,6 +417,7 @@ fun BrowserScreen(
 
                 AppOverlayScreen.SETTINGS -> SettingsScreen(
                     settings = settings,
+                    activeHost = if (isHome) "" else activeHost,
                     onBack = { currentScreen = AppOverlayScreen.BROWSER },
                     onClearData = { h, c -> viewModel.clearAllBrowserData(h, c) }
                 )
@@ -451,6 +462,12 @@ fun BrowserScreen(
                                         HomePage(
                                             isIncognito = incognito,
                                             speedDial = speedDial,
+                                            frequentlyVisited = frequentlyVisited,
+                                            logoOnlyMode = settings.homeLogoOnlyMode,
+                                            speedDialColumns = settings.homeSpeedDialColumns,
+                                            speedDialRows = settings.homeSpeedDialRows,
+                                            showFrequentlyVisited = settings.homeShowFrequentlyVisited,
+                                            showShortcutLabels = settings.homeShowShortcutLabels,
                                             onFocusSearch = {
                                                 haptics.tap()
                                                 omniboxInput = ""
@@ -464,7 +481,8 @@ fun BrowserScreen(
                                                 haptics.confirm()
                                                 viewModel.saveBookmark(id, t, u, f, p)
                                             },
-                                            onDeleteBookmark = { viewModel.deleteBookmark(it) }
+                                            onDeleteBookmark = { viewModel.deleteBookmark(it) },
+                                            onDeleteBookmarks = { viewModel.deleteBookmarks(it) }
                                         )
                                     } else {
                                         WebViewContainerWithRefresh(
@@ -478,8 +496,13 @@ fun BrowserScreen(
                                 }
                             }
 
-                            // Auto-Hiding Top Address Bar (overlaid, GPU graphicsLayer only — never forces WebView relayout!)
+                            // Auto-Hiding Top Address Bar (Shield left, URL middle, Bookmark + Reload + Home right)
                             if (showTopBar) {
+                                val shieldTint = when {
+                                    siteAdBlockEnabled -> Color(0xFF10B981) // Emerald Green active protection
+                                    settings.adBlockEnabled -> Color(0xFFF87171) // Soft Red whitelisted site
+                                    else -> chromeInk.copy(alpha = 0.45f) // Muted Grey global off
+                                }
                                 Column(
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
@@ -495,20 +518,62 @@ fun BrowserScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(60.dp)
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .padding(horizontal = if (isTablet) 18.dp else 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        // Elevated Omnibox Pill
+                                        // Left: One-Tap Color-Changing Ad-Blocker Shield
+                                        IconButton(
+                                            enabled = barsVisible,
+                                            onClick = {
+                                                haptics.tap()
+                                                if (!isHome && activeHost.isNotBlank()) {
+                                                    val willEnable = !siteAdBlockEnabled
+                                                    scope.launch {
+                                                        if (!settings.adBlockEnabled && willEnable) {
+                                                            viewModel.settingsRepo.setAdBlockEnabled(true)
+                                                            viewModel.settingsRepo.removeAdBlockWhitelistHost(activeHost)
+                                                        } else {
+                                                            viewModel.settingsRepo.toggleSiteAdBlock(activeHost)
+                                                        }
+                                                        viewModel.reloadForce()
+                                                    }
+                                                    RonnyStatusPillController.show(
+                                                        message = if (willEnable) "Ad-Block ON • $activeHost" else "Ad-Block OFF • $activeHost",
+                                                        icon = if (willEnable) RonnyIcons.ShieldFilled else RonnyIcons.ShieldOff,
+                                                        tone = if (willEnable) StatusPillTone.SUCCESS else StatusPillTone.DEFAULT
+                                                    )
+                                                } else {
+                                                    val next = !settings.adBlockEnabled
+                                                    scope.launch { viewModel.settingsRepo.setAdBlockEnabled(next) }
+                                                    RonnyStatusPillController.show(
+                                                        message = if (next) "Stealth Ad-Blocker enabled" else "Ad-Blocker paused",
+                                                        icon = if (next) RonnyIcons.ShieldFilled else RonnyIcons.ShieldOff,
+                                                        tone = if (next) StatusPillTone.SUCCESS else StatusPillTone.DEFAULT
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (siteAdBlockEnabled) RonnyIcons.ShieldFilled else RonnyIcons.ShieldOff,
+                                                contentDescription = if (siteAdBlockEnabled) "Ad-Blocker active" else "Ad-Blocker disabled",
+                                                tint = shieldTint,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+
+                                        // Center: Elevated Omnibox Pill
+                                        val omniboxShape = RoundedCornerShape(22.dp)
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(44.dp)
-                                                .clip(RoundedCornerShape(22.dp))
+                                                .clip(omniboxShape)
                                                 .background(pillBg)
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (isIncognito) accent.copy(alpha = 0.35f) else ext.borderSubtle,
-                                                    shape = RoundedCornerShape(22.dp)
+                                                .then(
+                                                    if (isIncognito) Modifier.border(1.dp, accent.copy(alpha = 0.35f), omniboxShape)
+                                                    else Modifier.ronnySpecularBorder(omniboxShape, width = 0.75.dp)
                                                 )
                                                 .clickable(enabled = barsVisible) {
                                                     haptics.tap()
@@ -519,71 +584,103 @@ fun BrowserScreen(
                                                 .padding(horizontal = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = when {
-                                                    isIncognito -> Icons.Rounded.VisibilityOff
-                                                    siteAdBlockEnabled -> Icons.Rounded.Shield
-                                                    SmartUrlUtils.isSecure(activeUrl) -> Icons.Rounded.Lock
-                                                    else -> Icons.Rounded.Search
-                                                },
-                                                contentDescription = null,
-                                                tint = if (siteAdBlockEnabled || isIncognito) accent else chromeInk.copy(alpha = 0.65f),
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                            Spacer(Modifier.width(8.dp))
+                                            if (isIncognito) {
+                                                Icon(
+                                                    RonnyIcons.EyeOff,
+                                                    contentDescription = "Private",
+                                                    tint = accent,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                            } else if (!isHome && SmartUrlUtils.isSecure(activeUrl)) {
+                                                Icon(
+                                                    RonnyIcons.Lock,
+                                                    contentDescription = "Secure",
+                                                    tint = chromeInk.copy(alpha = 0.52f),
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                            } else if (isHome) {
+                                                Icon(
+                                                    RonnyIcons.Search,
+                                                    contentDescription = null,
+                                                    tint = chromeInk.copy(alpha = 0.52f),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                            }
                                             Text(
                                                 text = if (isHome) "Search Google or type URL"
                                                 else SmartUrlUtils.extractDisplayUrl(activeUrl).ifBlank { activeUrl },
                                                 color = if (isHome) chromeInk.copy(alpha = 0.56f) else chromeInk,
-                                                fontSize = 14.sp,
+                                                fontSize = 13.5.sp,
                                                 fontWeight = if (isHome) FontWeight.Normal else FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             if ((activeTab?.blockedCount ?: 0) > 0 && siteAdBlockEnabled) {
+                                                Spacer(Modifier.width(4.dp))
                                                 Text(
                                                     "${activeTab?.blockedCount}",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = accent,
+                                                    color = Color(0xFF10B981),
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(8.dp))
-                                                        .background(accent.copy(alpha = 0.14f))
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        .background(Color(0xFF10B981).copy(alpha = 0.14f))
+                                                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
                                                 )
-                                                Spacer(Modifier.width(2.dp))
                                             }
-                                            if (!isHome) {
-                                                IconButton(
-                                                    onClick = {
-                                                        if (isBookmarked) haptics.tap() else haptics.confirm()
-                                                        viewModel.toggleBookmarkForActiveTab()
-                                                    },
-                                                    modifier = Modifier.size(30.dp)
-                                                ) {
-                                                    Icon(
-                                                        if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                        contentDescription = "Bookmark",
-                                                        tint = if (isBookmarked) Color(0xFFF59E0B) else chromeInk.copy(alpha = 0.65f),
-                                                        modifier = Modifier.size(19.dp)
-                                                    )
-                                                }
-                                                IconButton(
-                                                    onClick = {
-                                                        haptics.tap()
-                                                        viewModel.reloadOrStop()
-                                                    },
-                                                    modifier = Modifier.size(30.dp)
-                                                ) {
-                                                    Icon(
-                                                        if (activeTab?.isLoading == true) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                                                        contentDescription = "Reload",
-                                                        tint = chromeInk.copy(alpha = 0.72f),
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
+                                        }
+
+                                        // Right: Bookmark Star, Reload/Stop, and Home (moved from bottom dock!)
+                                        if (!isHome) {
+                                            IconButton(
+                                                enabled = barsVisible,
+                                                onClick = {
+                                                    if (isBookmarked) haptics.tap() else haptics.confirm()
+                                                    viewModel.toggleBookmarkForActiveTab()
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    RonnyIcons.Star,
+                                                    contentDescription = "Bookmark",
+                                                    tint = if (isBookmarked) Color(0xFFF59E0B) else chromeInk.copy(alpha = 0.68f),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
                                             }
+                                            IconButton(
+                                                enabled = barsVisible,
+                                                onClick = {
+                                                    haptics.tap()
+                                                    viewModel.reloadOrStop()
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    if (activeTab?.isLoading == true) RonnyIcons.Close else RonnyIcons.RotateCw,
+                                                    contentDescription = if (activeTab?.isLoading == true) "Stop" else "Reload",
+                                                    tint = chromeInk.copy(alpha = 0.78f),
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            enabled = barsVisible,
+                                            onClick = {
+                                                haptics.tap()
+                                                viewModel.goHome()
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                RonnyIcons.Home,
+                                                contentDescription = "Home",
+                                                tint = if (isHome) accent else chromeInk.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                     }
 
@@ -773,21 +870,18 @@ fun BrowserScreen(
                                         }
                                     )
 
-                                    // 4. Home
-                                    IconButton(
+                                    // 4. Downloads / Private Vault (1-Tap Direct Access + Live Pie-Chart Progress!)
+                                    DownloadsDockButton(
+                                        activeCount = downloadAgg.activeCount,
+                                        progress = downloadAgg.averageProgress,
+                                        ink = chromeInk,
+                                        accent = accent,
+                                        enabled = barsVisible,
                                         onClick = {
                                             haptics.tap()
-                                            viewModel.goHome()
-                                        },
-                                        enabled = barsVisible
-                                    ) {
-                                        Icon(
-                                            RonnyIcons.Home,
-                                            contentDescription = "Home",
-                                            tint = if (isHome) accent else chromeInk,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
+                                            openVaultScreen(downloadAgg.activeCount > 0)
+                                        }
+                                    )
 
                                     // 5. Tabs rolling odometer badge
                                     TabsBadgeButton(
@@ -866,7 +960,10 @@ fun BrowserScreen(
     // Ronny Button (R) Control Center Modal Bottom Sheet (Translucent Scrim — never solid black!)
     if (ronnySheetOpen) {
         ModalBottomSheet(
-            onDismissRequest = { ronnySheetOpen = false },
+            onDismissRequest = {
+                shareCopyExpanded = false
+                ronnySheetOpen = false
+            },
             sheetMaxWidth = 480.dp,
             scrimColor = sheetScrim,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -875,84 +972,177 @@ fun BrowserScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize(RonnyMotion.weightedIntSize())
                     .padding(horizontal = 18.dp)
                     .navigationBarsPadding()
             ) {
-                // Quick Mode Toggles Row (Top) with staggered micro-fade reveal
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    QuickToggleTile(
-                        icon = RonnyIcons.Palette,
-                        label = "Theme",
-                        active = false,
-                        accent = ext.accentPrimary,
-                        staggerIndex = 0,
-                        onClick = {
-                            haptics.tap()
-                            ronnySheetOpen = false
-                            quickThemeSheetOpen = true
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickToggleTile(
-                        icon = RonnyIcons.EyeOff,
-                        label = "Private",
-                        active = isIncognito,
-                        accent = ext.incognitoAccent,
-                        staggerIndex = 1,
-                        onClick = {
-                            haptics.tap()
-                            ronnySheetOpen = false
-                            viewModel.openNewTab(isIncognito = !isIncognito)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickToggleTile(
-                        icon = RonnyIcons.Moon,
-                        label = "Web Dark",
-                        active = settings.forceDarkWebpages,
-                        accent = ext.accentPrimary,
-                        staggerIndex = 2,
-                        onClick = {
-                            haptics.tap()
-                            scope.launch { viewModel.settingsRepo.setForceDarkWebpages(!settings.forceDarkWebpages) }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickToggleTile(
-                        icon = RonnyIcons.Shield,
-                        label = "AdBlock",
-                        active = siteAdBlockEnabled,
-                        accent = ext.accentPrimary,
-                        staggerIndex = 3,
-                        onClick = {
-                            haptics.tap()
-                            if (activeHost.isNotBlank()) {
-                                scope.launch {
-                                    viewModel.settingsRepo.toggleSiteAdBlock(activeHost)
-                                    viewModel.reloadForce()
+                // Clean 3x2 Quick Mode Toggles Grid (Theme, Private, Web Dark / AdBlock, Desktop, Share / Copy)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        QuickToggleTile(
+                            icon = RonnyIcons.Palette,
+                            label = "Theme",
+                            active = false,
+                            accent = ext.accentPrimary,
+                            staggerIndex = 0,
+                            onClick = {
+                                haptics.tap()
+                                shareCopyExpanded = false
+                                ronnySheetOpen = false
+                                quickThemeSheetOpen = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickToggleTile(
+                            icon = RonnyIcons.EyeOff,
+                            label = "Private",
+                            active = isIncognito,
+                            accent = ext.incognitoAccent,
+                            staggerIndex = 1,
+                            onClick = {
+                                haptics.tap()
+                                shareCopyExpanded = false
+                                ronnySheetOpen = false
+                                viewModel.openNewTab(isIncognito = !isIncognito)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickToggleTile(
+                            icon = RonnyIcons.Moon,
+                            label = "Web Dark",
+                            active = settings.forceDarkWebpages &&
+                                !viewModel.adBlocker.isSiteWhitelisted(activeUrl, settings.darkModeExcludedHosts),
+                            accent = ext.accentPrimary,
+                            staggerIndex = 2,
+                            onClick = {
+                                haptics.tap()
+                                scope.launch { viewModel.settingsRepo.setForceDarkWebpages(!settings.forceDarkWebpages) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        QuickToggleTile(
+                            icon = if (siteAdBlockEnabled) RonnyIcons.ShieldFilled else RonnyIcons.ShieldOff,
+                            label = "AdBlock",
+                            active = siteAdBlockEnabled,
+                            accent = Color(0xFF10B981),
+                            staggerIndex = 3,
+                            onClick = {
+                                haptics.tap()
+                                if (!isHome && activeHost.isNotBlank()) {
+                                    scope.launch {
+                                        viewModel.settingsRepo.toggleSiteAdBlock(activeHost)
+                                        viewModel.reloadForce()
+                                    }
+                                } else {
+                                    scope.launch { viewModel.settingsRepo.setAdBlockEnabled(!settings.adBlockEnabled) }
                                 }
-                            } else {
-                                scope.launch { viewModel.settingsRepo.setAdBlockEnabled(!settings.adBlockEnabled) }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickToggleTile(
-                        icon = RonnyIcons.Monitor,
-                        label = "Desktop",
-                        active = activeTab?.isDesktopMode == true,
-                        accent = ext.accentPrimary,
-                        staggerIndex = 4,
-                        onClick = {
-                            haptics.tap()
-                            viewModel.toggleDesktopSite()
-                            ronnySheetOpen = false
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickToggleTile(
+                            icon = RonnyIcons.Monitor,
+                            label = "Desktop",
+                            active = activeTab?.isDesktopMode == true,
+                            accent = ext.accentPrimary,
+                            staggerIndex = 4,
+                            onClick = {
+                                haptics.tap()
+                                viewModel.toggleDesktopSite()
+                                shareCopyExpanded = false
+                                ronnySheetOpen = false
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickToggleTile(
+                            icon = RonnyIcons.Share,
+                            label = "Share / Copy",
+                            active = shareCopyExpanded,
+                            accent = ext.accentPrimary,
+                            staggerIndex = 5,
+                            onClick = {
+                                haptics.tap()
+                                if (isHome) {
+                                    RonnyStatusPillController.show("Open a webpage to share or copy URL", RonnyIcons.Share, StatusPillTone.DEFAULT)
+                                } else {
+                                    shareCopyExpanded = !shareCopyExpanded
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Inline Share / Copy URL quick pills when expanded
+                AnimatedVisibility(
+                    visible = shareCopyExpanded && !isHome,
+                    enter = expandVertically(RonnyMotion.weightedIntSize()) + fadeIn(RonnyMotion.ScreenFade),
+                    exit = shrinkVertically(RonnyMotion.weightedIntSize()) + fadeOut(RonnyMotion.ScreenFade)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val chipShape = RoundedCornerShape(14.dp)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .ronnyPressScale(0.95f)
+                                .clip(chipShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .ronnySpecularBorder(chipShape, width = 0.75.dp)
+                                .clickable {
+                                    haptics.confirm()
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("URL", activeUrl))
+                                    shareCopyExpanded = false
+                                    ronnySheetOpen = false
+                                    RonnyStatusPillController.show("Link copied to clipboard", RonnyIcons.Copy, StatusPillTone.ACCENT)
+                                }
+                                .padding(vertical = 11.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(RonnyIcons.Copy, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy URL", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .ronnyPressScale(0.95f)
+                                .clip(chipShape)
+                                .background(ext.accentPrimary.copy(alpha = 0.16f))
+                                .ronnySpecularBorder(chipShape, width = 0.75.dp, accentGlow = ext.accentPrimary.copy(alpha = 0.4f))
+                                .clickable {
+                                    haptics.tap()
+                                    shareCopyExpanded = false
+                                    ronnySheetOpen = false
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, activeUrl)
+                                        putExtra(Intent.EXTRA_SUBJECT, activeTab?.title)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share link"))
+                                }
+                                .padding(vertical = 11.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(RonnyIcons.Share, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share Link", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ext.accentPrimary)
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -970,6 +1160,7 @@ fun BrowserScreen(
                     accent = ext.accentPrimary
                 ) {
                     haptics.tap()
+                    shareCopyExpanded = false
                     ronnySheetOpen = false
                     openVaultScreen(downloadAgg.activeCount > 0)
                 }
@@ -983,6 +1174,7 @@ fun BrowserScreen(
                         accent = ext.accentPrimary
                     ) {
                         haptics.tap()
+                        shareCopyExpanded = false
                         ronnySheetOpen = false
                         mediaSheetOpen = true
                     }
@@ -995,6 +1187,7 @@ fun BrowserScreen(
                         accent = ext.accentPrimary
                     ) {
                         haptics.tap()
+                        shareCopyExpanded = false
                         ronnySheetOpen = false
                         mediaSheetOpen = true
                     }
@@ -1011,6 +1204,7 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         haptics.tap()
+                        shareCopyExpanded = false
                         ronnySheetOpen = false
                         currentScreen = AppOverlayScreen.BOOKMARKS
                     }
@@ -1024,6 +1218,7 @@ fun BrowserScreen(
                                 .ronnySpecularBorder(saveShape, width = 0.75.dp)
                                 .clickable {
                                     haptics.tap()
+                                    shareCopyExpanded = false
                                     ronnySheetOpen = false
                                     showBookmarkEditor = true
                                 }
@@ -1048,6 +1243,7 @@ fun BrowserScreen(
 
                 MenuActionRow(icon = RonnyIcons.History, label = "History") {
                     haptics.tap()
+                    shareCopyExpanded = false
                     ronnySheetOpen = false
                     currentScreen = AppOverlayScreen.HISTORY
                 }
@@ -1055,43 +1251,15 @@ fun BrowserScreen(
                 if (!isHome) {
                     MenuActionRow(icon = RonnyIcons.Search, label = "Find in Page") {
                         haptics.tap()
+                        shareCopyExpanded = false
                         ronnySheetOpen = false
                         viewModel.toggleFindInPage(true)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MenuActionRow(
-                            icon = RonnyIcons.Share,
-                            label = "Share URL",
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            haptics.tap()
-                            ronnySheetOpen = false
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, activeUrl)
-                                putExtra(Intent.EXTRA_SUBJECT, activeTab?.title)
-                            }
-                            context.startActivity(Intent.createChooser(send, "Share link"))
-                        }
-                        MenuActionRow(
-                            icon = RonnyIcons.Copy,
-                            label = "Copy URL",
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            haptics.confirm()
-                            ronnySheetOpen = false
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("URL", activeUrl))
-                            RonnyStatusPillController.show("Link copied to clipboard", RonnyIcons.Copy, StatusPillTone.ACCENT)
-                        }
                     }
                 }
 
                 MenuActionRow(icon = RonnyIcons.Settings, label = "Settings") {
                     haptics.tap()
+                    shareCopyExpanded = false
                     ronnySheetOpen = false
                     currentScreen = AppOverlayScreen.SETTINGS
                 }
@@ -1215,7 +1383,11 @@ fun BrowserScreen(
                 )
                 mediaSheetOpen = false
                 RonnyStatusPillController.show(
-                    message = "Saving to Vault • ${settings.downloadThreadCount} Threads",
+                    message = if (settings.multiThreadedDownloadingEnabled) {
+                        "Saving to Vault • ${settings.downloadThreadCount} Threads"
+                    } else {
+                        "Saving to Vault • Single Stream"
+                    },
                     icon = RonnyIcons.Download,
                     tone = StatusPillTone.ACCENT
                 )
@@ -1438,6 +1610,45 @@ private fun MenuActionRow(
 }
 
 @Composable
+private fun DownloadsDockButton(
+    activeCount: Int,
+    progress: Float,
+    ink: Color,
+    accent: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled
+    ) {
+        if (activeCount > 0) {
+            DownloadPieProgress(
+                progress = progress,
+                accentColor = accent,
+                size = 30.dp,
+                trackAlpha = 0.22f,
+                fillAlpha = 0.90f
+            ) {
+                Icon(
+                    RonnyIcons.Download,
+                    contentDescription = "Downloads & Private Vault",
+                    tint = contrastInkFor(accent),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        } else {
+            Icon(
+                RonnyIcons.Download,
+                contentDescription = "Downloads & Private Vault",
+                tint = ink,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun TabsBadgeButton(
     count: Int,
     ink: Color,
@@ -1524,8 +1735,13 @@ private fun OmniboxSearchOverlay(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalRonnyHaptics.current
     var text by remember { mutableStateOf(initialText) }
     val focusRequester = remember { FocusRequester() }
+    val clipText = remember(context) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+    }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -1581,17 +1797,77 @@ private fun OmniboxSearchOverlay(
                     IconButton(onClick = { text = ""; onQueryChange("") }, modifier = Modifier.size(28.dp)) {
                         Icon(RonnyIcons.Close, "Clear", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     }
-                } else {
-                    IconButton(
-                        onClick = {
+                }
+            }
+        }
+
+        // Crisp inline Copy & Paste quick-action pills right on the top bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val pillShape = RoundedCornerShape(999.dp)
+            if (text.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .ronnyPressScale(0.94f)
+                        .clip(pillShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .ronnySpecularBorder(pillShape, width = 0.75.dp)
+                        .clickable {
+                            haptics.confirm()
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                            if (clip.isNotBlank()) onSubmit(clip)
-                        },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(RonnyIcons.Copy, "Paste & Go", tint = accent, modifier = Modifier.size(18.dp))
-                    }
+                            cm.setPrimaryClip(ClipData.newPlainText("URL", text))
+                            RonnyStatusPillController.show("URL copied", RonnyIcons.Copy, StatusPillTone.ACCENT)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(RonnyIcons.Copy, null, tint = accent, modifier = Modifier.size(14.dp))
+                    Text("Copy", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            if (clipText.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .ronnyPressScale(0.94f)
+                        .clip(pillShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .ronnySpecularBorder(pillShape, width = 0.75.dp)
+                        .clickable {
+                            haptics.tap()
+                            text = clipText
+                            onQueryChange(clipText)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(RonnyIcons.Clipboard, null, tint = accent, modifier = Modifier.size(14.dp))
+                    Text("Paste", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Row(
+                    modifier = Modifier
+                        .ronnyPressScale(0.94f)
+                        .clip(pillShape)
+                        .background(accent.copy(alpha = 0.16f))
+                        .ronnySpecularBorder(pillShape, width = 0.75.dp, accentGlow = accent.copy(alpha = 0.4f))
+                        .clickable {
+                            haptics.tap()
+                            onSubmit(clipText)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(RonnyIcons.ArrowRight, null, tint = accent, modifier = Modifier.size(14.dp))
+                    Text("Paste & Go", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = accent)
                 }
             }
         }

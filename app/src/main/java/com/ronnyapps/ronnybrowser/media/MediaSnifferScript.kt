@@ -419,22 +419,49 @@ object MediaSnifferScript {
     """.trimIndent()
 
     /**
-     * Smart, aggressive CSS dark mode for bright websites that don't respond to native dark themes.
-     * Detects computed page luminance so natively dark pages (or pages already darkened by
-     * WebSettingsCompat algorithmic darkening) are NEVER double-inverted.
+     * Natural, non-double-inverting smart dark mode.
+     * - Relies first on native `prefers-color-scheme: dark` + `WebSettingsCompat.setAlgorithmicDarkeningAllowed`.
+     * - NEVER applies CSS inversion on YouTube or any site already declaring/rendering dark mode
+     *   (meta color-scheme, html[dark], data-theme="dark", dark root/body/app background, or light text).
+     * - When CSS darkening IS needed on stubborn bright white pages, applies a soft charcoal palette
+     *   (#121418 aesthetic) while preserving true colors on images, videos, SVGs, and canvases.
      */
-    val FORCE_DARK_CSS_JS = """
+    val FORCE_DARK_CSS_JS: String
+        get() = smartDarkModeJs(forceApply = false)
+
+    fun smartDarkModeJs(forceApply: Boolean): String = """
         (function() {
+            var FORCE = ${if (forceApply) "true" else "false"};
             var styleId = '__ronny_force_dark_style';
             var style = document.getElementById(styleId);
             if (!style) {
                 style = document.createElement('style');
                 style.id = styleId;
                 style.textContent = [
-                    'html.__ronny_dark_active { filter: invert(0.92) hue-rotate(180deg) !important; background: #111318 !important; }',
-                    'html.__ronny_dark_active img, html.__ronny_dark_active video, html.__ronny_dark_active picture, html.__ronny_dark_active canvas, html.__ronny_dark_active svg, html.__ronny_dark_active iframe { filter: invert(1) hue-rotate(180deg) !important; }'
+                    'html.__ronny_dark_active { filter: invert(0.90) hue-rotate(180deg) contrast(0.95) brightness(0.96) !important; background-color: #121418 !important; }',
+                    'html.__ronny_dark_active img, html.__ronny_dark_active video, html.__ronny_dark_active picture, html.__ronny_dark_active canvas, html.__ronny_dark_active svg, html.__ronny_dark_active iframe { filter: invert(1) hue-rotate(180deg) contrast(1.04) brightness(1.03) !important; }',
+                    'html.__ronny_dark_active picture img, html.__ronny_dark_active svg * { filter: none !important; }'
                 ].join('\n');
                 (document.head || document.documentElement).appendChild(style);
+            }
+
+            var nativeDarkHosts = [
+                'youtube.com', 'm.youtube.com', 'music.youtube.com',
+                'github.com', 'reddit.com', 'old.reddit.com',
+                'x.com', 'twitter.com', 'discord.com', 'twitch.tv',
+                'spotify.com', 'netflix.com', 'primevideo.com',
+                'hotstar.com', 'disneyplus.com', 'hulu.com', 'max.com'
+            ];
+
+            function isNativeDarkHost() {
+                try {
+                    var h = (location.hostname || '').toLowerCase().replace(/^www\./, '');
+                    for (var i = 0; i < nativeDarkHosts.length; i++) {
+                        var b = nativeDarkHosts[i];
+                        if (h === b || h.slice(-(b.length + 1)) === '.' + b) return true;
+                    }
+                } catch (e) {}
+                return false;
             }
 
             function parseRgbLuminance(colorStr) {
@@ -442,40 +469,87 @@ object MediaSnifferScript {
                 var m = colorStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
                 if (!m) return null;
                 var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
-                if (a < 0.25) return null;
+                if (a < 0.30) return null;
                 return (0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10));
+            }
+
+            function hasDarkAttribute(el) {
+                if (!el) return false;
+                if (el.hasAttribute('dark')) return true;
+                var theme = (el.getAttribute('data-theme') || el.getAttribute('data-bs-theme') || el.getAttribute('data-color-mode') || '').toLowerCase();
+                if (theme.indexOf('dark') !== -1 || theme.indexOf('night') !== -1 || theme.indexOf('dim') !== -1) return true;
+                var cls = String(el.className || '').toLowerCase();
+                if (/(^|\s)(dark|dark-mode|dark-theme|theme-dark|night-mode|yt-dark)(\s|$)/.test(cls)) return true;
+                return false;
+            }
+
+            function pageDeclaresOrRendersDark() {
+                var html = document.documentElement;
+                var body = document.body;
+                if (!html) return true;
+
+                // 1. Known native dark-theme web apps when prefers-color-scheme: dark is active
+                var prefersDark = false;
+                try {
+                    prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                } catch (e) {}
+                if (isNativeDarkHost() && prefersDark) return true;
+
+                // 2. Explicit color-scheme meta or CSS property
+                var csMeta = document.querySelector('meta[name="color-scheme"]');
+                if (csMeta) {
+                    var mc = (csMeta.getAttribute('content') || '').toLowerCase();
+                    if (mc.indexOf('dark') !== -1 && (prefersDark || mc.indexOf('light') === -1)) return true;
+                }
+                var rootCs = (window.getComputedStyle(html).colorScheme || '').toLowerCase();
+                if (rootCs === 'dark' || (rootCs.indexOf('dark') !== -1 && prefersDark)) return true;
+
+                // 3. Explicit dark attributes / classes (YouTube sets html[dark], GitHub data-color-mode="dark", etc.)
+                if (hasDarkAttribute(html) || hasDarkAttribute(body)) return true;
+
+                // 4. Sample computed background AND foreground text luminance on html, body, and primary app roots
+                var probes = [body, html];
+                var appRoot = document.querySelector('ytd-app, #app, #root, main, #content, [role="main"]');
+                if (appRoot) probes.push(appRoot);
+
+                for (var i = 0; i < probes.length; i++) {
+                    var p = probes[i];
+                    if (!p) continue;
+                    var cs = window.getComputedStyle(p);
+                    var bgLum = parseRgbLuminance(cs.backgroundColor);
+                    if (bgLum !== null && bgLum < 145) return true;
+                    var fgLum = parseRgbLuminance(cs.color);
+                    if (fgLum !== null && fgLum > 165) return true;
+                }
+
+                // 5. If body hasn't painted an opaque background yet during initial load/SPA hydration, wait safely
+                var bodyBg = body ? parseRgbLuminance(window.getComputedStyle(body).backgroundColor) : null;
+                var htmlBg = parseRgbLuminance(window.getComputedStyle(html).backgroundColor);
+                if (bodyBg === null && htmlBg === null && document.readyState !== 'complete') return true;
+
+                return false;
             }
 
             function evaluateDarkMode() {
                 try {
                     var html = document.documentElement;
                     if (!html) return;
-                    // Temporarily remove class only when sampling raw bg
+                    if (FORCE) {
+                        html.classList.add('__ronny_dark_active');
+                        return;
+                    }
+                    // Always re-check safely: if a site transitioned into dark mode (e.g. YouTube SPA), remove CSS inversion!
                     var hadClass = html.classList.contains('__ronny_dark_active');
-                    var bgLum = null;
-                    if (!hadClass) {
-                        var bodyStyle = document.body ? window.getComputedStyle(document.body).backgroundColor : null;
-                        var htmlStyle = window.getComputedStyle(html).backgroundColor;
-                        bgLum = parseRgbLuminance(bodyStyle);
-                        if (bgLum === null) bgLum = parseRgbLuminance(htmlStyle);
-                        // Unspecified/transparent defaults to white in WebView unless color-scheme is dark
-                        if (bgLum === null) {
-                            var csMeta = document.querySelector('meta[name="color-scheme"]');
-                            var metaDark = csMeta && /dark/i.test(csMeta.getAttribute('content') || '') && !/light/i.test(csMeta.getAttribute('content') || '');
-                            var rootCs = (window.getComputedStyle(html).colorScheme || '');
-                            bgLum = (metaDark || rootCs === 'dark') ? 20 : 255;
-                        }
-                        if (bgLum >= 135) {
-                            html.classList.add('__ronny_dark_active');
-                        }
-                    } else {
-                        // Already applied; keep active
+                    if (hadClass) html.classList.remove('__ronny_dark_active');
+                    if (!pageDeclaresOrRendersDark()) {
+                        html.classList.add('__ronny_dark_active');
                     }
                 } catch (e) {}
             }
 
             window.__ronnyEvalDarkMode = evaluateDarkMode;
             evaluateDarkMode();
+            setTimeout(evaluateDarkMode, 450);
 
             if (!window.__ronnyDarkObserver) {
                 var pending = null;
@@ -484,10 +558,13 @@ object MediaSnifferScript {
                     pending = setTimeout(function() {
                         pending = null;
                         if (window.__ronnyEvalDarkMode) window.__ronnyEvalDarkMode();
-                    }, 350);
+                    }, 450);
                 });
                 if (document.documentElement) {
-                    window.__ronnyDarkObserver.observe(document.documentElement, { childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+                    window.__ronnyDarkObserver.observe(document.documentElement, {
+                        attributes: true,
+                        attributeFilter: ['dark', 'data-theme', 'data-color-mode', 'data-bs-theme', 'class']
+                    });
                 }
             }
         })();
