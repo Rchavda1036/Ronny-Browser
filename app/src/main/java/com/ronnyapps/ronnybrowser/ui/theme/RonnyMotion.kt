@@ -52,6 +52,9 @@ object RonnyMotion {
     fun weightedIntOffset(): SpringSpec<IntOffset> =
         spring(dampingRatio = WeightedDamping, stiffness = WeightedStiffness)
 
+    fun impactIntSize(): SpringSpec<IntSize> =
+        spring(dampingRatio = ImpactDamping, stiffness = ImpactStiffness)
+
     fun weightedIntSize(): SpringSpec<IntSize> =
         spring(dampingRatio = WeightedDamping, stiffness = WeightedStiffness)
 

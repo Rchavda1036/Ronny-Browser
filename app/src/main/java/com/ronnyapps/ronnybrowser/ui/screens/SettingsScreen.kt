@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -1118,9 +1119,16 @@ private fun ThemeSwatchCard(
     val ink = Color(theme.onBackgroundHex)
     val outline = Color(theme.outlineHex)
     val cardShape = RoundedCornerShape(14.dp)
+    var centerX by remember { mutableStateOf(0f) }
+    var centerY by remember { mutableStateOf(0f) }
 
     Row(
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                val pos = coords.localToWindow(androidx.compose.ui.geometry.Offset.Zero)
+                centerX = pos.x + coords.size.width / 2f
+                centerY = pos.y + coords.size.height / 2f
+            }
             .ronnyPressScale(0.95f)
             .clip(cardShape)
             .background(card)
@@ -1129,7 +1137,14 @@ private fun ThemeSwatchCard(
                 color = if (selected) accentRing else outline,
                 shape = cardShape
             )
-            .clickable(onClick = onClick)
+            .clickable {
+                com.ronnyapps.ronnybrowser.ui.components.RonnyThemeRevealController.trigger(
+                    centerX = centerX,
+                    centerY = centerY,
+                    targetColor = bg
+                )
+                onClick()
+            }
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)

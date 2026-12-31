@@ -1049,9 +1049,8 @@ private fun PlayerScreen(
                             .clip(CircleShape)
                             .background(accentColor.copy(alpha = 0.94f))
                     ) {
-                        Icon(
-                            if (isPlaying) com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Pause else com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Play,
-                            if (isPlaying) "Pause" else "Play",
+                        com.ronnyapps.ronnybrowser.ui.icons.AnimatedPlayPauseIcon(
+                            isPlaying = isPlaying,
                             tint = onAccent,
                             modifier = Modifier.size(if (isTablet) 42.dp else 34.dp)
                         )

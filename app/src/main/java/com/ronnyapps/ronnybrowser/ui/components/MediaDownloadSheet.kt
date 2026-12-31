@@ -1,5 +1,7 @@
 package com.ronnyapps.ronnybrowser.ui.components
 
+import androidx.compose.animation.animateContentSize
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -448,33 +450,78 @@ fun MediaDownloadSheet(
                     Text("Play Now")
                 }
 
-                Button(
-                    enabled = canDownload,
-                    onClick = {
-                        if (activeMedia != null) {
-                            haptics.confirm()
-                            onStartDownload(
-                                activeMedia,
-                                finalUrl,
-                                fileName.ifBlank { activeMedia.title },
-                                selectedQuality?.label ?: activeMedia.resolutionLabel,
-                                selectedFolderId,
-                                selectedQuality?.estimatedSizeBytes ?: probedSizeBytes,
-                                selectedQuality?.durationMs ?: activeMedia.durationMs,
-                                selectedTagIds
-                            )
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ext.accentPrimary,
-                        contentColor = ext.onAccentPrimary
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.35f).height(50.dp)
+                var dlMorphState by remember { mutableStateOf(0) } // 0=idle, 1=probing, 2=done
+                LaunchedEffect(dlMorphState) {
+                    if (dlMorphState == 1 && activeMedia != null) {
+                        kotlinx.coroutines.delay(240L)
+                        dlMorphState = 2
+                        haptics.confirm()
+                        kotlinx.coroutines.delay(260L)
+                        onStartDownload(
+                            activeMedia,
+                            finalUrl,
+                            fileName.ifBlank { activeMedia.title },
+                            selectedQuality?.label ?: activeMedia.resolutionLabel,
+                            selectedFolderId,
+                            selectedQuality?.estimatedSizeBytes ?: probedSizeBytes,
+                            selectedQuality?.durationMs ?: activeMedia.durationMs,
+                            selectedTagIds
+                        )
+                    }
+                }
+                val morphCorner by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = if (dlMorphState == 0) 14.dp else 25.dp,
+                    animationSpec = com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion.impactDp(),
+                    label = "dl_btn_corner"
+                )
+                Box(
+                    modifier = Modifier.weight(1.35f).height(50.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Download", fontWeight = FontWeight.Bold)
+                    Button(
+                        enabled = canDownload && dlMorphState == 0,
+                        onClick = {
+                            if (activeMedia != null && dlMorphState == 0) {
+                                haptics.tap()
+                                dlMorphState = 1
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (dlMorphState == 2) androidx.compose.ui.graphics.Color(0xFF10B981) else ext.accentPrimary,
+                            contentColor = if (dlMorphState == 2) androidx.compose.ui.graphics.Color.White else ext.onAccentPrimary,
+                            disabledContainerColor = if (dlMorphState > 0) {
+                                if (dlMorphState == 2) androidx.compose.ui.graphics.Color(0xFF10B981) else ext.accentPrimary
+                            } else ext.accentPrimary.copy(alpha = 0.38f),
+                            disabledContentColor = if (dlMorphState > 0) {
+                                if (dlMorphState == 2) androidx.compose.ui.graphics.Color.White else ext.onAccentPrimary
+                            } else ext.onAccentPrimary.copy(alpha = 0.6f)
+                        ),
+                        shape = RoundedCornerShape(morphCorner),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (dlMorphState == 0) 16.dp else 0.dp),
+                        modifier = Modifier
+                            .then(
+                                if (dlMorphState == 0) Modifier.fillMaxWidth() else Modifier.size(48.dp)
+                            )
+                            .animateContentSize(com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion.impactIntSize())
+                    ) {
+                        when (dlMorphState) {
+                            1 -> CircularProgressIndicator(
+                                color = ext.onAccentPrimary,
+                                strokeWidth = 2.4.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            2 -> Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = "Queued",
+                                modifier = Modifier.size(24.dp)
+                            )
+                            else -> {
+                                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
 

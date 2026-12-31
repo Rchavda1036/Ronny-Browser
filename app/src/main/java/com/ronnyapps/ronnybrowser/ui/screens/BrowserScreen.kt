@@ -125,6 +125,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -633,9 +634,8 @@ fun BrowserScreen(
                                             },
                                             modifier = Modifier.size(34.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = if (siteAdBlockEnabled) RonnyIcons.ShieldFilled else RonnyIcons.ShieldOff,
-                                                contentDescription = if (siteAdBlockEnabled) "Ad-Blocker active" else "Ad-Blocker disabled",
+                                            com.ronnyapps.ronnybrowser.ui.icons.AnimatedShieldIcon(
+                                                enabled = siteAdBlockEnabled,
                                                 tint = shieldTint,
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -722,9 +722,8 @@ fun BrowserScreen(
                                                 },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
-                                                Icon(
-                                                    RonnyIcons.Star,
-                                                    contentDescription = "Bookmark",
+                                                com.ronnyapps.ronnybrowser.ui.icons.AnimatedBookmarkStarIcon(
+                                                    bookmarked = isBookmarked,
                                                     tint = if (isBookmarked) Color(0xFFF59E0B) else chromeInk.copy(alpha = 0.68f),
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -737,9 +736,8 @@ fun BrowserScreen(
                                                 },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
-                                                Icon(
-                                                    if (activeTab?.isLoading == true) RonnyIcons.Close else RonnyIcons.RotateCw,
-                                                    contentDescription = if (activeTab?.isLoading == true) "Stop" else "Reload",
+                                                com.ronnyapps.ronnybrowser.ui.icons.AnimatedReloadStopIcon(
+                                                    isLoading = activeTab?.isLoading == true,
                                                     tint = chromeInk.copy(alpha = 0.78f),
                                                     modifier = Modifier.size(17.dp)
                                                 )
@@ -1376,9 +1374,16 @@ fun BrowserScreen(
                     AppThemeId.entries.forEach { t ->
                         val selected = settings.themeId == t
                         val swatchShape = RoundedCornerShape(14.dp)
+                        var swatchCx by remember { mutableStateOf(0f) }
+                        var swatchCy by remember { mutableStateOf(0f) }
                         Column(
                             modifier = Modifier
                                 .width(92.dp)
+                                .onGloballyPositioned { coords ->
+                                    val pos = coords.localToWindow(Offset.Zero)
+                                    swatchCx = pos.x + coords.size.width / 2f
+                                    swatchCy = pos.y + coords.size.height / 2f
+                                }
                                 .ronnyPressScale(0.94f)
                                 .clip(swatchShape)
                                 .background(Color(t.surfaceContainerHex))
@@ -1389,6 +1394,11 @@ fun BrowserScreen(
                                 )
                                 .clickable {
                                     haptics.tick()
+                                    com.ronnyapps.ronnybrowser.ui.components.RonnyThemeRevealController.trigger(
+                                        centerX = swatchCx,
+                                        centerY = swatchCy,
+                                        targetColor = Color(t.backgroundHex)
+                                    )
                                     scope.launch { viewModel.settingsRepo.setThemeId(t) }
                                 }
                                 .padding(10.dp),
