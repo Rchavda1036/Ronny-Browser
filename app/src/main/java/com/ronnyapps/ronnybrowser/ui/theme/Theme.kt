@@ -1,6 +1,7 @@
 package com.ronnyapps.ronnybrowser.ui.theme
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -9,10 +10,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ronnyapps.ronnybrowser.data.repository.AccentPreset
 import com.ronnyapps.ronnybrowser.data.repository.AppThemeId
@@ -65,6 +72,28 @@ private val RonnyTypography = Typography(
 
 fun contrastInkFor(background: Color): Color {
     return if (background.luminance() > 0.44f) Color(0xFF0A0C10) else Color(0xFFF8FAFC)
+}
+
+/**
+ * Subtle top-to-bottom specular hairline border (`onSurface` 0.12 -> 0.04) giving elevated cards,
+ * sheets, and floating docks a precision machined rim across all 10 light & dark themes.
+ */
+fun Modifier.ronnySpecularBorder(
+    shape: Shape,
+    width: Dp = 0.75.dp,
+    accentGlow: Color? = null
+): Modifier = composed {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val brush = if (accentGlow != null) {
+        Brush.verticalGradient(
+            listOf(accentGlow.copy(alpha = 0.46f), accentGlow.copy(alpha = 0.16f))
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(onSurface.copy(alpha = 0.12f), onSurface.copy(alpha = 0.04f))
+        )
+    }
+    this.border(width = width, brush = brush, shape = shape)
 }
 
 @Composable

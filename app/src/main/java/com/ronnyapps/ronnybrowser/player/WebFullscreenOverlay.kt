@@ -342,7 +342,7 @@ fun WebFullscreenOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Lock, "Unlock", tint = accentColor, modifier = Modifier.size(20.dp))
+                    Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Lock, "Unlock", tint = accentColor, modifier = Modifier.size(18.dp))
                     Text("Tap to Unlock", color = OverlayScrimInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -367,7 +367,7 @@ fun WebFullscreenOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { haptics.tap(); onExitFullscreen() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Exit Fullscreen", tint = OverlayScrimInk)
+                        Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.ArrowLeft, "Exit Fullscreen", tint = OverlayScrimInk, modifier = Modifier.size(22.dp))
                     }
                     Text(
                         text = title.ifBlank { "Video" },
@@ -391,16 +391,16 @@ fun WebFullscreenOverlay(
                                 )
                             }
                             isSavedCurrent -> IconButton(onClick = { haptics.tap(); onOpenDownloadSheet() }) {
-                                Icon(Icons.Rounded.CheckCircle, "Saved in Vault", tint = Color(0xFF34D399))
+                                Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.CheckCircle, "Saved in Vault", tint = Color(0xFF34D399), modifier = Modifier.size(21.dp))
                             }
                             else -> IconButton(onClick = { haptics.tap(); onOpenDownloadSheet() }) {
-                                Icon(Icons.Rounded.Download, "Download", tint = accentColor)
+                                Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Download, "Download", tint = accentColor, modifier = Modifier.size(21.dp))
                             }
                         }
                     }
                     if (onEnterPip != null) {
                         IconButton(onClick = { haptics.tap(); onEnterPip() }) {
-                            Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = OverlayScrimInk)
+                            Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.PictureInPicture, "Picture-in-Picture", tint = OverlayScrimInk, modifier = Modifier.size(21.dp))
                         }
                     }
                 }
@@ -423,7 +423,7 @@ fun WebFullscreenOverlay(
                             Icons.Rounded.Replay10,
                             "Rewind",
                             tint = OverlayScrimInk,
-                            modifier = Modifier.size(if (isTablet) 36.dp else 30.dp)
+                            modifier = Modifier.size(if (isTablet) 34.dp else 28.dp)
                         )
                     }
                     IconButton(
@@ -439,10 +439,10 @@ fun WebFullscreenOverlay(
                             .background(accentColor.copy(alpha = 0.94f))
                     ) {
                         Icon(
-                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (isPlaying) com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Pause else com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Play,
                             if (isPlaying) "Pause" else "Play",
                             tint = onAccent,
-                            modifier = Modifier.size(if (isTablet) 48.dp else 40.dp)
+                            modifier = Modifier.size(if (isTablet) 42.dp else 34.dp)
                         )
                     }
                     IconButton(
@@ -457,7 +457,7 @@ fun WebFullscreenOverlay(
                             Icons.Rounded.Forward10,
                             "Forward",
                             tint = OverlayScrimInk,
-                            modifier = Modifier.size(if (isTablet) 36.dp else 30.dp)
+                            modifier = Modifier.size(if (isTablet) 34.dp else 28.dp)
                         )
                     }
                 }
@@ -519,14 +519,14 @@ fun WebFullscreenOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        WebControlPill(Icons.Rounded.LockOpen, "Lock") {
+                        WebControlPill(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Unlock, "Lock") {
                             haptics.tap()
                             isLocked = true
                             controlsVisible = true
                             interactionTick++
                         }
                         Box {
-                            WebControlPill(Icons.Rounded.Speed, "${playbackSpeed}x") {
+                            WebControlPill(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Gauge, "${playbackSpeed}x") {
                                 haptics.tap()
                                 speedMenuOpen = true
                                 interactionTick++
@@ -556,14 +556,14 @@ fun WebFullscreenOverlay(
                                 }
                             }
                         }
-                        WebControlPill(Icons.Rounded.AspectRatio, aspectMode.label) {
+                        WebControlPill(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Maximize, aspectMode.label) {
                             haptics.tick()
                             val next = WebAspectMode.entries[(aspectMode.ordinal + 1) % WebAspectMode.entries.size]
                             aspectMode = next
                             onSetObjectFit(next.cssFit)
                             interactionTick++
                         }
-                        WebControlPill(Icons.Rounded.ScreenRotation, "Rotate", accent = accentColor) {
+                        WebControlPill(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.RotateCw, "Rotate", accent = accentColor) {
                             haptics.tap()
                             activity?.let { act ->
                                 val cur = act.resources.configuration.orientation

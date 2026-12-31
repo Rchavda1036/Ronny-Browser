@@ -20,9 +20,10 @@ import kotlinx.coroutines.launch
         DownloadChunkEntity::class,
         TagEntity::class,
         DownloadTagCrossRef::class,
+        DownloadSourceLedgerEntity::class,
         VideoMarkerEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class RonnyDatabase : RoomDatabase() {
@@ -33,6 +34,7 @@ abstract class RonnyDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun downloadChunkDao(): DownloadChunkDao
     abstract fun tagDao(): TagDao
+    abstract fun downloadSourceLedgerDao(): DownloadSourceLedgerDao
     abstract fun videoMarkerDao(): VideoMarkerDao
 
     companion object {
@@ -105,6 +107,27 @@ abstract class RonnyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `sourcePageUrl` TEXT")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `downloadUrl` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `fileSha256` TEXT")
+                db.execSQL("UPDATE `downloads` SET `sourcePageUrl` = NULLIF(`pageUrl`, ''), `downloadUrl` = `sourceUrl`")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `download_source_ledger` (
+                        `fileSha256` TEXT NOT NULL,
+                        `sourcePageUrl` TEXT,
+                        `downloadUrl` TEXT,
+                        `originalFileName` TEXT NOT NULL,
+                        `savedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`fileSha256`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): RonnyDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -112,7 +135,7 @@ abstract class RonnyDatabase : RoomDatabase() {
                     RonnyDatabase::class.java,
                     "ronny_browser.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .addCallback(object : Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {
                             super.onOpen(db)

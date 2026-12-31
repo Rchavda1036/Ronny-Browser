@@ -366,14 +366,32 @@ class PlayerActivity : ComponentActivity() {
                                 )
                                 app.downloadEngine.enqueue(detected)
                                 haptics.confirm()
-                                Toast.makeText(this@PlayerActivity, "Downloading to Private Vault", Toast.LENGTH_SHORT).show()
+                                com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+                                    message = "Saving to Vault • ${settings.downloadThreadCount} Threads",
+                                    icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Download,
+                                    tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.ACCENT
+                                )
                             } else if (matchingDl.downloadStatus == DownloadStatus.COMPLETED) {
-                                Toast.makeText(this@PlayerActivity, "Already saved in Private Vault", Toast.LENGTH_SHORT).show()
+                                com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+                                    message = "Already saved in Private Vault",
+                                    icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.CheckCircle,
+                                    tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.SUCCESS
+                                )
                             } else {
-                                Toast.makeText(this@PlayerActivity, "Download already in progress", Toast.LENGTH_SHORT).show()
+                                com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+                                    message = "Download already in progress",
+                                    icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Info,
+                                    tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.ACCENT
+                                )
                             }
                         }
                     )
+
+                    if (!isInPip) {
+                        com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillHost(
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
 
                     // Ronny Logo Recents cover shown ONLY on user leave / true ON_STOP
                     // (never on ON_PAUSE, notification shade, or PiP)
@@ -870,7 +888,7 @@ private fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Lock, "Unlock", tint = accentColor, modifier = Modifier.size(20.dp))
+                    Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Lock, "Unlock", tint = accentColor, modifier = Modifier.size(18.dp))
                     Text("Tap to Unlock", color = PlayerScrimInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -894,7 +912,7 @@ private fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { haptics.tap(); onBack() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = PlayerScrimInk)
+                        Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.ArrowLeft, "Back", tint = PlayerScrimInk, modifier = Modifier.size(22.dp))
                     }
                     Text(
                         text = title,
@@ -926,10 +944,10 @@ private fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            Icons.Rounded.Bookmarks,
+                            com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Bookmark,
                             "Timestamp Notes",
                             tint = if (markers.isNotEmpty()) accentColor else PlayerScrimInk,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             "Notes (${markers.size})",
@@ -950,17 +968,18 @@ private fun PlayerScreen(
                     IconButton(onClick = {
                         haptics.tap()
                         onToggleBackgroundAudio()
-                        Toast.makeText(
-                            context,
-                            if (!backgroundAudioOn) "Background audio enabled" else "Background audio paused on leave",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+                            message = if (!backgroundAudioOn) "Background audio enabled" else "Background audio paused on leave",
+                            icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Headphones,
+                            tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.ACCENT
+                        )
                         interactionTick++
                     }) {
                         Icon(
-                            Icons.Rounded.Headphones,
+                            com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Headphones,
                             "Background Audio",
-                            tint = if (backgroundAudioOn) accentColor else PlayerScrimInk.copy(alpha = 0.55f)
+                            tint = if (backgroundAudioOn) accentColor else PlayerScrimInk.copy(alpha = 0.55f),
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     if (!isLocal && !isDownloadBlocked) {
@@ -976,15 +995,15 @@ private fun PlayerScreen(
                                 }
                             }
                             DownloadStatus.COMPLETED -> IconButton(onClick = { haptics.tap(); onDownloadRemote() }) {
-                                Icon(Icons.Rounded.CheckCircle, "Saved in Vault", tint = Color(0xFF34D399))
+                                Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.CheckCircle, "Saved in Vault", tint = Color(0xFF34D399), modifier = Modifier.size(21.dp))
                             }
                             else -> IconButton(onClick = { onDownloadRemote(); interactionTick++ }) {
-                                Icon(Icons.Rounded.Download, "Download to Vault", tint = accentColor)
+                                Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Download, "Download to Vault", tint = accentColor, modifier = Modifier.size(21.dp))
                             }
                         }
                     }
                     IconButton(onClick = { haptics.tap(); onEnterPip() }) {
-                        Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = PlayerScrimInk)
+                        Icon(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.PictureInPicture, "Picture-in-Picture", tint = PlayerScrimInk, modifier = Modifier.size(21.dp))
                     }
                 }
 
@@ -1002,7 +1021,7 @@ private fun PlayerScreen(
                             .clip(CircleShape)
                             .background(Color(0x66000000))
                     ) {
-                        Icon(Icons.Rounded.Replay10, "Rewind", tint = PlayerScrimInk, modifier = Modifier.size(if (isTablet) 36.dp else 30.dp))
+                        Icon(Icons.Rounded.Replay10, "Rewind", tint = PlayerScrimInk, modifier = Modifier.size(if (isTablet) 34.dp else 28.dp))
                     }
                     IconButton(
                         onClick = {
@@ -1017,10 +1036,10 @@ private fun PlayerScreen(
                             .background(accentColor.copy(alpha = 0.94f))
                     ) {
                         Icon(
-                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (isPlaying) com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Pause else com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Play,
                             if (isPlaying) "Pause" else "Play",
                             tint = onAccent,
-                            modifier = Modifier.size(if (isTablet) 48.dp else 40.dp)
+                            modifier = Modifier.size(if (isTablet) 42.dp else 34.dp)
                         )
                     }
                     IconButton(
@@ -1031,7 +1050,7 @@ private fun PlayerScreen(
                             .clip(CircleShape)
                             .background(Color(0x66000000))
                     ) {
-                        Icon(Icons.Rounded.Forward10, "Forward", tint = PlayerScrimInk, modifier = Modifier.size(if (isTablet) 36.dp else 30.dp))
+                        Icon(Icons.Rounded.Forward10, "Forward", tint = PlayerScrimInk, modifier = Modifier.size(if (isTablet) 34.dp else 28.dp))
                     }
                 }
 
@@ -1113,14 +1132,14 @@ private fun PlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ControlPillButton(Icons.Rounded.LockOpen, "Lock") {
+                        ControlPillButton(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Unlock, "Lock") {
                             haptics.tap()
                             isLocked = true
                             controlsVisible = true
                             interactionTick++
                         }
                         // Pin / Add Timestamp Marker (+) button
-                        ControlPillButton(Icons.Rounded.BookmarkAdd, "Pin", accent = accentColor) {
+                        ControlPillButton(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.BookmarkPlus, "Pin", accent = accentColor) {
                             haptics.tap()
                             editingMarkerId = 0L
                             editingMarkerTimeMs = player.currentPosition.coerceAtLeast(0L)
@@ -1130,7 +1149,7 @@ private fun PlayerScreen(
                             interactionTick++
                         }
                         Box {
-                            ControlPillButton(Icons.Rounded.Speed, "${playbackSpeed}x") {
+                            ControlPillButton(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Gauge, "${playbackSpeed}x") {
                                 haptics.tap()
                                 speedMenuOpen = true
                                 interactionTick++
@@ -1160,12 +1179,12 @@ private fun PlayerScreen(
                                 }
                             }
                         }
-                        ControlPillButton(Icons.Rounded.AspectRatio, aspectMode.label) {
+                        ControlPillButton(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Maximize, aspectMode.label) {
                             haptics.tick()
                             aspectMode = AspectMode.entries[(aspectMode.ordinal + 1) % AspectMode.entries.size]
                             interactionTick++
                         }
-                        ControlPillButton(Icons.Rounded.ScreenRotation, "Rotate", accent = accentColor) {
+                        ControlPillButton(com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.RotateCw, "Rotate", accent = accentColor) {
                             haptics.tap()
                             onToggleOrientation()
                             interactionTick++
@@ -1220,11 +1239,11 @@ private fun PlayerScreen(
                         haptics.confirm()
                         onSaveMarker(editingMarkerId, editingMarkerTimeMs, editingMarkerNote)
                         markerDialogOpen = false
-                        Toast.makeText(
-                            context,
-                            "Pinned at ${FormatUtils.formatDuration(editingMarkerTimeMs)}",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+                            message = "Note pinned at ${FormatUtils.formatDuration(editingMarkerTimeMs)}",
+                            icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.BookmarkPlus,
+                            tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.SUCCESS
+                        )
                     }
                 ) {
                     Text("Save", color = accentColor, fontWeight = FontWeight.Bold)

@@ -70,10 +70,14 @@ import com.ronnyapps.ronnybrowser.data.repository.AppThemeId
 import com.ronnyapps.ronnybrowser.data.repository.BrowserSettings
 import com.ronnyapps.ronnybrowser.data.repository.PasscodeScope
 import com.ronnyapps.ronnybrowser.security.PasscodeManager
+import com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController
+import com.ronnyapps.ronnybrowser.ui.components.StatusPillTone
+import com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
 import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
+import com.ronnyapps.ronnybrowser.ui.theme.ronnySpecularBorder
 import kotlinx.coroutines.launch
 
 @Composable
@@ -120,14 +124,14 @@ fun SettingsScreen(
             onNewPinSaved = { salt, hash ->
                 scope.launch {
                     repo.savePasscode(salt, hash)
-                    Toast.makeText(context, "Passcode saved securely", Toast.LENGTH_SHORT).show()
+                    RonnyStatusPillController.show("Passcode saved securely", RonnyIcons.Lock, StatusPillTone.SUCCESS)
                 }
                 activePasscodeMode = null
             },
             onDisabled = {
                 scope.launch {
                     repo.disablePasscode()
-                    Toast.makeText(context, "Passcode disabled", Toast.LENGTH_SHORT).show()
+                    RonnyStatusPillController.show("Passcode disabled", RonnyIcons.Unlock, StatusPillTone.DEFAULT)
                 }
                 activePasscodeMode = null
             },
@@ -147,7 +151,7 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onBackground)
+                Icon(RonnyIcons.ArrowLeft, "Back", tint = MaterialTheme.colorScheme.onBackground)
             }
             Text(
                 "Settings",
@@ -205,7 +209,7 @@ fun SettingsScreen(
                                 subtitle = "${settings.adBlockWhitelistedHosts.size} whitelisted site(s)",
                                 onClick = {
                                     scope.launch { repo.clearAdBlockWhitelist() }
-                                    Toast.makeText(context, "Cleared ad-blocker whitelist", Toast.LENGTH_SHORT).show()
+                                    RonnyStatusPillController.show("Ad-blocker whitelist cleared", RonnyIcons.Shield, StatusPillTone.ACCENT)
                                 }
                             )
                         }
@@ -539,7 +543,7 @@ fun SettingsScreen(
                                     tempSize = app.vaultStorage.computeTempUsageBytes()
                                     vaultSize = app.vaultStorage.computeVaultUsageBytes()
                                 }
-                                Toast.makeText(context, "Cleared temporary fragments", Toast.LENGTH_SHORT).show()
+                                RonnyStatusPillController.show("Temporary fragments cleared", RonnyIcons.CheckCircle, StatusPillTone.SUCCESS)
                             }
                         )
                     }
@@ -552,15 +556,27 @@ fun SettingsScreen(
                             title = "Hide Content in Recent Apps",
                             subtitle = "Covers Recent Apps previews with the Ronny logo while keeping screenshots & screen recording allowed",
                             checked = settings.hideRecentsContent,
-                            leadingIcon = Icons.Rounded.VisibilityOff,
+                            leadingIcon = RonnyIcons.EyeOff,
                             onCheckedChange = { v -> scope.launch { repo.setHideRecentsContent(v) } }
                         )
                         HorizontalDivider(color = ext.borderSubtle)
                         SettingRowItem(
                             title = "Clear Browsing History, Cache & Cookies",
                             subtitle = "Private Vault files are never affected",
-                            trailingIcon = Icons.Rounded.DeleteSweep,
+                            trailingIcon = RonnyIcons.Trash,
                             onClick = { showClearConfirm = true }
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingRowItem(
+                            title = "Clear Saved Download Source Links",
+                            subtitle = "Purges the SHA-256 link recovery ledger (Vault files stay safe)",
+                            trailingIcon = RonnyIcons.Trash,
+                            onClick = {
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    app.database.downloadSourceLedgerDao().clearAll()
+                                }
+                                RonnyStatusPillController.show("Source link ledger cleared", RonnyIcons.CheckCircle, StatusPillTone.SUCCESS)
+                            }
                         )
                         HorizontalDivider(color = ext.borderSubtle)
                         Row(
@@ -568,7 +584,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Shield, null, tint = ext.accentPrimary, modifier = Modifier.size(20.dp))
+                            Icon(RonnyIcons.Shield, null, tint = ext.accentPrimary, modifier = Modifier.size(20.dp))
                             Text(
                                 "Offline-first: No VPN, no cloud sync, no telemetry, no ads.",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -585,7 +601,7 @@ fun SettingsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Lock, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
+                            Icon(RonnyIcons.Lock, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
                             Text(
                                 "Ronny Browser v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelLarge,
@@ -639,7 +655,7 @@ fun SettingsScreen(
                 TextButton(onClick = {
                     onClearData(true, true)
                     showClearConfirm = false
-                    Toast.makeText(context, "Browsing data cleared", Toast.LENGTH_SHORT).show()
+                    RonnyStatusPillController.show("Browsing data cleared", RonnyIcons.CheckCircle, StatusPillTone.SUCCESS)
                 }) { Text("Clear All", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold) }
             }
         )
@@ -658,16 +674,17 @@ private fun ThemeSwatchCard(
     val card = Color(theme.surfaceContainerHex)
     val ink = Color(theme.onBackgroundHex)
     val outline = Color(theme.outlineHex)
+    val cardShape = RoundedCornerShape(14.dp)
 
     Row(
         modifier = modifier
             .ronnyPressScale(0.95f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(cardShape)
             .background(card)
             .border(
-                width = if (selected) 2.dp else 1.dp,
+                width = if (selected) 1.75.dp else 0.75.dp,
                 color = if (selected) accentRing else outline,
-                shape = RoundedCornerShape(14.dp)
+                shape = cardShape
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -683,7 +700,7 @@ private fun ThemeSwatchCard(
             contentAlignment = Alignment.Center
         ) {
             if (selected) {
-                Icon(Icons.Rounded.Check, null, tint = ink, modifier = Modifier.size(14.dp))
+                Icon(RonnyIcons.Check, null, tint = ink, modifier = Modifier.size(14.dp))
             }
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -710,6 +727,7 @@ private fun SettingsGroupCard(
     content: @Composable () -> Unit
 ) {
     val ext = LocalRonnyColors.current
+    val shape = RoundedCornerShape(18.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             title,
@@ -720,9 +738,9 @@ private fun SettingsGroupCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(1.dp, ext.borderSubtle, RoundedCornerShape(18.dp))
+                .ronnySpecularBorder(shape = shape, width = 0.75.dp)
         ) {
             content()
         }

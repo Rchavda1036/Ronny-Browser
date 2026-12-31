@@ -73,6 +73,9 @@ data class DownloadEntity(
     val fileName: String,
     val sourceUrl: String,
     val pageUrl: String = "",
+    val sourcePageUrl: String? = null,
+    val downloadUrl: String = "",
+    val fileSha256: String? = null,
     val headersJson: String = "{}",
     val mimeType: String = "video/mp4",
     val extension: String = "mp4",
@@ -98,6 +101,12 @@ data class DownloadEntity(
         } catch (_: Exception) {
             DownloadStatus.FAILED
         }
+
+    val effectiveSourcePageUrl: String?
+        get() = sourcePageUrl?.takeIf { it.isNotBlank() } ?: pageUrl.takeIf { it.isNotBlank() }
+
+    val effectiveDownloadUrl: String?
+        get() = downloadUrl.takeIf { it.isNotBlank() } ?: sourceUrl.takeIf { it.isNotBlank() }
 }
 
 @Entity(
@@ -175,4 +184,13 @@ data class DownloadWithTags(
         )
     )
     val tags: List<TagEntity>
+)
+
+@Entity(tableName = "download_source_ledger")
+data class DownloadSourceLedgerEntity(
+    @PrimaryKey val fileSha256: String,
+    val sourcePageUrl: String?,
+    val downloadUrl: String?,
+    val originalFileName: String,
+    val savedAt: Long = System.currentTimeMillis()
 )

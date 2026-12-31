@@ -27,6 +27,7 @@ import androidx.fragment.app.FragmentActivity
 import com.ronnyapps.ronnybrowser.browser.BrowserViewModel
 import com.ronnyapps.ronnybrowser.data.repository.PasscodeScope
 import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
+import com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillHost
 import com.ronnyapps.ronnybrowser.ui.screens.BrowserScreen
 import com.ronnyapps.ronnybrowser.ui.screens.PasscodeMode
 import com.ronnyapps.ronnybrowser.ui.screens.PasscodeScreen
@@ -89,6 +90,9 @@ class MainActivity : FragmentActivity() {
                             onConsumeVaultTrigger = { openVaultTrigger = false }
                         )
                     }
+
+                    // Dynamic Island-style top morphing status pill (2.5s auto-dismiss)
+                    RonnyStatusPillHost(modifier = Modifier.align(Alignment.TopCenter))
 
                     // Ronny Logo Recents cover shown ONLY on user leave / true ON_STOP
                     // (never on ON_PAUSE or onWindowFocusChanged — zero notification-shade flash)

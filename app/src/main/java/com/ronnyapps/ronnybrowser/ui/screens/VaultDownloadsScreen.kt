@@ -1,7 +1,6 @@
 package com.ronnyapps.ronnybrowser.ui.screens
 
 import android.graphics.Bitmap
-import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -131,6 +130,14 @@ import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
 import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import com.ronnyapps.ronnybrowser.ui.components.RollingNumberText
+import com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController
+import com.ronnyapps.ronnybrowser.ui.components.StatusPillTone
+import com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons
+import com.ronnyapps.ronnybrowser.ui.theme.ronnySpecularBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -160,6 +167,7 @@ fun VaultDownloadsScreen(
     currentPageMediaCount: Int = 0,
     onDownloadCurrentPageMedia: () -> Unit = {},
     onDismissCurrentPageMedia: () -> Unit = {},
+    onOpenSourcePage: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -217,10 +225,35 @@ fun VaultDownloadsScreen(
     var tagSheetTargets by remember { mutableStateOf<List<DownloadWithTags>?>(null) }
     var tagSheetManageInitial by remember { mutableStateOf(false) }
     var thumbnailPickerItem by remember { mutableStateOf<DownloadEntity?>(null) }
+    var inspectorItemId by remember { mutableStateOf<String?>(null) }
+    var infoItem by remember { mutableStateOf<DownloadEntity?>(null) }
     var publicItems by remember { mutableStateOf<List<PublicDownloadItem>>(emptyList()) }
     var vaultUsageBytes by remember { mutableStateOf(0L) }
 
     val maxSliderMb = remember(completedWithTags) { computeMaxSliderMb(completedWithTags) }
+
+    // Import local files into Private Vault with automatic dual-layer link recovery
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val targetFolder = if (selectedFolderFilter > 0L) selectedFolderFilter else null
+                val (imported, restored) = app.downloadEngine.importFilesToVault(uris, targetFolder)
+                haptics.confirm()
+                val msg = when {
+                    imported == 0 -> "No files could be imported"
+                    restored > 0 -> "Imported $imported file(s) • $restored link(s) restored"
+                    else -> "Imported $imported file(s) to Vault"
+                }
+                RonnyStatusPillController.show(
+                    message = msg,
+                    icon = if (imported > 0) RonnyIcons.CheckCircle else RonnyIcons.Info,
+                    tone = if (imported > 0) StatusPillTone.SUCCESS else StatusPillTone.ERROR
+                )
+            }
+        }
+    }
 
     // Prune any deleted tag IDs from active filter state
     LaunchedEffect(allTags) {
@@ -363,6 +396,7 @@ fun VaultDownloadsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .animateContentSize(RonnyMotion.weightedIntSize())
         ) {
             // Top App Bar (normal vs Multi-Select selection bar with Select All)
             Row(
@@ -373,7 +407,7 @@ fun VaultDownloadsScreen(
             ) {
                 if (multiSelectActive) {
                     IconButton(onClick = { haptics.tap(); selectedIds = emptySet() }) {
-                        Icon(Icons.Rounded.Close, "Clear selection", tint = MaterialTheme.colorScheme.onBackground)
+                        Icon(RonnyIcons.Close, "Clear selection", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(20.dp))
                     }
                     Text(
                         "${selectedIds.size} selected",
@@ -397,20 +431,25 @@ fun VaultDownloadsScreen(
                         scope.launch {
                             var exported = 0
                             toExport.forEach { item ->
+                                app.downloadEngine.ensureEmbeddedAndLedgerSynced(item)
                                 val res = app.vaultStorage.exportToPublicDownloads(
                                     File(item.localPath), item.title, item.extension, item.mimeType
                                 )
                                 if (res.isSuccess) exported++
                             }
                             selectedIds = emptySet()
-                            Toast.makeText(context, "Exported $exported item(s) to Public Downloads", Toast.LENGTH_SHORT).show()
+                            RonnyStatusPillController.show(
+                                message = "Exported $exported item(s) • Links preserved",
+                                icon = RonnyIcons.CheckCircle,
+                                tone = StatusPillTone.SUCCESS
+                            )
                         }
                     }) {
-                        Icon(Icons.Rounded.Upload, "Export", tint = MaterialTheme.colorScheme.onBackground)
+                        Icon(RonnyIcons.Upload, "Export", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(20.dp))
                     }
                 } else {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onBackground)
+                        Icon(RonnyIcons.ArrowLeft, "Back", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(22.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -420,12 +459,33 @@ fun VaultDownloadsScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
-                            Icon(Icons.Rounded.Lock, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
+                            Icon(RonnyIcons.Lock, null, tint = ext.accentPrimary, modifier = Modifier.size(15.dp))
                         }
-                        Text(
-                            "${completedWithTags.size} offline files • ${FormatUtils.formatBytes(vaultUsageBytes)} hidden",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RollingNumberText(
+                                text = "${completedWithTags.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                " offline files • ${FormatUtils.formatBytes(vaultUsageBytes)} hidden",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    // Import local files to Vault (with automatic link recovery!)
+                    IconButton(onClick = {
+                        haptics.tap()
+                        importLauncher.launch(arrayOf("video/*", "audio/*"))
+                    }) {
+                        Icon(
+                            RonnyIcons.Download,
+                            contentDescription = "Import Files to Vault",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     // Quick Eye-Icon Toggle for Vault Thumbnails (OFF by default for privacy)
@@ -434,9 +494,10 @@ fun VaultDownloadsScreen(
                         onToggleShowThumbnails()
                     }) {
                         Icon(
-                            if (showThumbnails) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            if (showThumbnails) RonnyIcons.Eye else RonnyIcons.EyeOff,
                             contentDescription = if (showThumbnails) "Hide Thumbnails" else "Show Thumbnails",
-                            tint = if (showThumbnails) ext.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (showThumbnails) ext.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(onClick = {
@@ -445,14 +506,15 @@ fun VaultDownloadsScreen(
                         if (!searchActive) searchQueryFlow.value = ""
                     }) {
                         Icon(
-                            Icons.Rounded.Search,
+                            RonnyIcons.Search,
                             "Search",
-                            tint = if (searchActive) ext.accentPrimary else MaterialTheme.colorScheme.onBackground
+                            tint = if (searchActive) ext.accentPrimary else MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Box {
                         IconButton(onClick = { sortMenuOpen = true }) {
-                            Icon(Icons.AutoMirrored.Rounded.Sort, "Sort", tint = MaterialTheme.colorScheme.onBackground)
+                            Icon(RonnyIcons.ArrowUpDown, "Sort", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(20.dp))
                         }
                         DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                             VaultSort.entries.forEach { mode ->
@@ -471,23 +533,33 @@ fun VaultDownloadsScreen(
                                     }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Import Files to Vault") },
+                                leadingIcon = { Icon(RonnyIcons.Download, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    sortMenuOpen = false
+                                    importLauncher.launch(arrayOf("video/*", "audio/*"))
+                                }
+                            )
                         }
                     }
                     IconButton(onClick = { showCreateFolderDialog = true }) {
-                        Icon(Icons.Rounded.CreateNewFolder, "New Folder", tint = MaterialTheme.colorScheme.onBackground)
+                        Icon(RonnyIcons.FolderPlus, "New Folder", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
             // Prominent "Currently Playing on Page" Prompt Card
             currentPageMedia?.let { media ->
+                val promptShape = RoundedCornerShape(18.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .animateContentSize(RonnyMotion.weightedIntSize())
+                        .clip(promptShape)
                         .background(ext.accentPrimary.copy(alpha = 0.12f))
-                        .border(1.dp, ext.accentPrimary.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+                        .ronnySpecularBorder(promptShape, width = 0.75.dp, accentGlow = ext.accentPrimary.copy(alpha = 0.35f))
                         .padding(14.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -498,7 +570,7 @@ fun VaultDownloadsScreen(
                                 .background(ext.accentPrimary.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Videocam, null, tint = ext.accentPrimary, modifier = Modifier.size(22.dp))
+                            Icon(RonnyIcons.Video, null, tint = ext.accentPrimary, modifier = Modifier.size(20.dp))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -530,7 +602,7 @@ fun VaultDownloadsScreen(
                             )
                         }
                         IconButton(onClick = onDismissCurrentPageMedia, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, "Dismiss", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            Icon(RonnyIcons.Close, "Dismiss", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -543,7 +615,7 @@ fun VaultDownloadsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().height(42.dp)
                     ) {
-                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                        Icon(RonnyIcons.Download, null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Download Now", fontWeight = FontWeight.Bold)
                     }
@@ -562,7 +634,7 @@ fun VaultDownloadsScreen(
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQueryFlow.value = "" }) {
-                                Icon(Icons.Rounded.Close, "Clear search", modifier = Modifier.size(18.dp))
+                                Icon(RonnyIcons.Close, "Clear search", modifier = Modifier.size(17.dp))
                             }
                         }
                     },
@@ -622,7 +694,7 @@ fun VaultDownloadsScreen(
                                     selectedTagIdsFlow.value = emptySet()
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Rounded.Label, null, modifier = Modifier.size(15.dp))
+                                    Icon(RonnyIcons.Tag, null, modifier = Modifier.size(14.dp))
                                 },
                                 label = { Text("All Tags", fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -685,7 +757,7 @@ fun VaultDownloadsScreen(
                                     tagSheetManageInitial = true
                                     tagSheetTargets = emptyList()
                                 },
-                                leadingIcon = { Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp)) },
+                                leadingIcon = { Icon(RonnyIcons.Plus, null, modifier = Modifier.size(14.dp)) },
                                 label = { Text(if (allTags.isEmpty()) "New Tag" else "Tags", fontSize = 12.sp) }
                             )
                         }
@@ -714,7 +786,7 @@ fun VaultDownloadsScreen(
                                     filterSheetOpen = true
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.FilterList, null, modifier = Modifier.size(16.dp))
+                                    Icon(RonnyIcons.Filter, null, modifier = Modifier.size(14.dp))
                                 },
                                 label = { Text(scopeLabel, fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -730,7 +802,7 @@ fun VaultDownloadsScreen(
                                     haptics.tick()
                                     sizeFilterExpanded = !sizeFilterExpanded
                                 },
-                                leadingIcon = { Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(15.dp)) },
+                                leadingIcon = { Icon(RonnyIcons.SlidersHorizontal, null, modifier = Modifier.size(14.dp)) },
                                 label = {
                                     Text(
                                         if (sizeRange.isActive) formatSizeRangeReadout(sizeRange, maxSliderMb) else "Size",
@@ -771,7 +843,7 @@ fun VaultDownloadsScreen(
                                                 selectedFolderFilterFlow.value = folder.id
                                             }
                                         },
-                                        leadingIcon = { Icon(Icons.Rounded.Folder, null, modifier = Modifier.size(15.dp)) },
+                                        leadingIcon = { Icon(RonnyIcons.Folder, null, modifier = Modifier.size(14.dp)) },
                                         label = { Text("${folder.name} ($count)", fontSize = 12.sp) }
                                     )
                                     DropdownMenu(expanded = folderMenuOpen, onDismissRequest = { folderMenuOpen = false }) {
@@ -782,7 +854,7 @@ fun VaultDownloadsScreen(
                                         )
                                         DropdownMenuItem(
                                             text = { Text("Delete Folder", color = MaterialTheme.colorScheme.error) },
-                                            leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                            leadingIcon = { Icon(RonnyIcons.Trash, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                                             onClick = { folderMenuOpen = false; folderToDelete = folder }
                                         )
                                     }
@@ -842,14 +914,13 @@ fun VaultDownloadsScreen(
                             )
                         }
 
-                        // D. Active Filter Summary Strip with One-Tap Reset
+                        // D. Active Filter Summary Strip with Rolling Counter & One-Tap Reset
                         AnimatedVisibility(
                             visible = anyFilterActive && selectedFolderFilter != FOLDER_FILTER_PUBLIC,
                             enter = expandVertically(RonnyMotion.weightedIntSize()) + fadeIn(RonnyMotion.ScreenFade),
                             exit = shrinkVertically(RonnyMotion.weightedIntSize()) + fadeOut(RonnyMotion.ScreenFade)
                         ) {
-                            val parts = buildList {
-                                add("${filteredEntries.size} result${if (filteredEntries.size == 1) "" else "s"}")
+                            val detailParts = buildList {
                                 if (selectedTagIds.isNotEmpty()) {
                                     val names = allTags.filter { it.id in selectedTagIds }.joinToString(", ") { it.name }
                                     if (names.isNotBlank()) add("Tag: $names")
@@ -867,25 +938,43 @@ fun VaultDownloadsScreen(
                                     add("\"$searchQuery\"")
                                 }
                             }
+                            val summaryShape = RoundedCornerShape(12.dp)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(summaryShape)
                                     .background(ext.accentPrimary.copy(alpha = 0.12f))
-                                    .border(1.dp, ext.accentPrimary.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                    .ronnySpecularBorder(summaryShape, width = 0.75.dp, accentGlow = ext.accentPrimary.copy(alpha = 0.3f))
                                     .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = parts.joinToString(" • "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RollingNumberText(
+                                        text = "${filteredEntries.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.accentPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(if (filteredEntries.size == 1) " result" else " results")
+                                            if (detailParts.isNotEmpty()) {
+                                                append(" • ")
+                                                append(detailParts.joinToString(" • "))
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
                                 TextButton(
                                     onClick = { resetAllFilters() },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
@@ -954,7 +1043,7 @@ fun VaultDownloadsScreen(
                                 }
                             } else if (filteredEntries.isEmpty()) {
                                 EmptyStateBox(
-                                    if (anyFilterActive) Icons.Rounded.FilterList else Icons.Rounded.Lock,
+                                    if (anyFilterActive) RonnyIcons.Filter else RonnyIcons.Lock,
                                     if (anyFilterActive) "No Matching Files" else "Vault is Empty",
                                     if (anyFilterActive) "Try widening your tag, folder scope, or size filter — or tap Reset above."
                                     else "Videos downloaded in Ronny Browser stay hidden here, invisible to Gallery and external apps."
@@ -1014,6 +1103,12 @@ fun VaultDownloadsScreen(
                                                     haptics.tap()
                                                     selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                                 },
+                                                onOpenSourcePage = {
+                                                    item.effectiveSourcePageUrl?.takeIf { it.isNotBlank() }?.let(onOpenSourcePage)
+                                                },
+                                                onShowInfo = {
+                                                    infoItem = item
+                                                },
                                                 onAssignTags = {
                                                     tagSheetManageInitial = false
                                                     tagSheetTargets = listOf(entry)
@@ -1023,14 +1118,25 @@ fun VaultDownloadsScreen(
                                                 onMove = { moveSheetItems = listOf(item) },
                                                 onExportPublic = {
                                                     scope.launch {
+                                                        app.downloadEngine.ensureEmbeddedAndLedgerSynced(item)
                                                         val res = app.vaultStorage.exportToPublicDownloads(
                                                             File(item.localPath), item.title, item.extension, item.mimeType
                                                         )
-                                                        val msg = res.fold(
-                                                            onSuccess = { "Exported to $it" },
-                                                            onFailure = { "Export failed: ${it.message}" }
+                                                        res.fold(
+                                                            onSuccess = {
+                                                                haptics.confirm()
+                                                                RonnyStatusPillController.show(
+                                                                    message = "Exported to $it",
+                                                                    tone = StatusPillTone.SUCCESS
+                                                                )
+                                                            },
+                                                            onFailure = {
+                                                                RonnyStatusPillController.show(
+                                                                    message = "Export failed: ${it.message}",
+                                                                    tone = StatusPillTone.ERROR
+                                                                )
+                                                            }
                                                         )
-                                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                                     }
                                                 },
                                                 onDelete = { app.downloadEngine.deleteVaultItems(listOf(item.id)) }
@@ -1044,7 +1150,7 @@ fun VaultDownloadsScreen(
                 } else {
                     if (queue.isEmpty()) {
                         EmptyStateBox(
-                            Icons.Rounded.Videocam,
+                            RonnyIcons.Video,
                             "No Active Downloads",
                             "Tap the Download button inside any playing web video or open Page Media from the Ronny button."
                         )
@@ -1057,12 +1163,13 @@ fun VaultDownloadsScreen(
                             if (aggregateProgress.activeCount > 0) {
                                 item(key = "live_telemetry_banner") {
                                     val totalActiveThreads = activeThreadsById.values.sum()
+                                    val bannerShape = RoundedCornerShape(14.dp)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(bannerShape)
                                             .background(ext.accentPrimary.copy(alpha = 0.12f))
-                                            .border(1.dp, ext.accentPrimary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                            .ronnySpecularBorder(bannerShape, width = 0.75.dp, accentGlow = ext.accentPrimary.copy(alpha = 0.35f))
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1082,8 +1189,8 @@ fun VaultDownloadsScreen(
                                                 )
                                             }
                                         }
-                                        Text(
-                                            FormatUtils.formatSpeed(aggregateProgress.totalSpeedBytesPerSec),
+                                        RollingNumberText(
+                                            text = FormatUtils.formatSpeed(aggregateProgress.totalSpeedBytesPerSec),
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = ext.accentPrimary
@@ -1096,6 +1203,7 @@ fun VaultDownloadsScreen(
                                     item = item,
                                     activeThreads = activeThreadsById[item.id] ?: 0,
                                     accent = ext.accentPrimary,
+                                    onInspect = { haptics.tap(); inspectorItemId = item.id },
                                     onPause = { haptics.tap(); app.downloadEngine.pause(item.id) },
                                     onResume = { haptics.tap(); app.downloadEngine.resume(item.id) },
                                     onCancel = { haptics.tap(); app.downloadEngine.cancel(item.id) }
@@ -1198,11 +1306,10 @@ fun VaultDownloadsScreen(
                 if (targets.size > 1) {
                     selectedIds = emptySet()
                 }
-                Toast.makeText(
-                    context,
-                    if (targets.size > 1) "Tags updated for ${targets.size} files" else "Tags updated",
-                    Toast.LENGTH_SHORT
-                ).show()
+                RonnyStatusPillController.show(
+                    message = if (targets.size > 1) "Tags updated for ${targets.size} files" else "Tags updated",
+                    tone = StatusPillTone.SUCCESS
+                )
             }
         )
     }
@@ -1264,7 +1371,7 @@ fun VaultDownloadsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Rounded.Folder, null, tint = ext.accentPrimary)
+                        Icon(RonnyIcons.Folder, null, tint = ext.accentPrimary, modifier = Modifier.size(20.dp))
                         Text(folder.name, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
@@ -1284,7 +1391,7 @@ fun VaultDownloadsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(RonnyIcons.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     Text("Unfiled Vault (Private)", style = MaterialTheme.typography.bodyLarge)
                 }
 
@@ -1302,6 +1409,8 @@ fun VaultDownloadsScreen(
                                 scope.launch {
                                     var movedCount = 0
                                     itemsToMove.forEach { item ->
+                                        // Layer A + B survival: embed MP4 tags & sync ledger right before moving out
+                                        app.downloadEngine.ensureEmbeddedAndLedgerSynced(item)
                                         val res = app.vaultStorage.exportToPublicDownloads(
                                             File(item.localPath),
                                             item.title,
@@ -1312,6 +1421,7 @@ fun VaultDownloadsScreen(
                                         if (res.isSuccess) {
                                             withContext(Dispatchers.IO) {
                                                 app.vaultStorage.deleteFileAndThumb("", item.thumbnailPath)
+                                                // Note: download_source_ledger intentionally stays intact!
                                                 app.database.downloadDao().deleteById(item.id)
                                             }
                                             movedCount++
@@ -1319,7 +1429,10 @@ fun VaultDownloadsScreen(
                                     }
                                     selectedIds = emptySet()
                                     moveSheetItems = null
-                                    Toast.makeText(context, "Moved $movedCount item(s) to Public Downloads", Toast.LENGTH_LONG).show()
+                                    RonnyStatusPillController.show(
+                                        message = "Moved $movedCount item(s) to Public Downloads",
+                                        tone = StatusPillTone.SUCCESS
+                                    )
                                 }
                             }
                             .padding(horizontal = 12.dp, vertical = 14.dp),
@@ -1357,13 +1470,45 @@ fun VaultDownloadsScreen(
             onSaved = {
                 haptics.confirm()
                 thumbnailPickerItem = null
-                Toast.makeText(
-                    context,
-                    if (showThumbnails) "Custom thumbnail saved"
-                    else "Custom thumbnail saved (tap eye icon to show)",
-                    Toast.LENGTH_SHORT
-                ).show()
+                RonnyStatusPillController.show(
+                    message = if (showThumbnails) "Custom thumbnail saved"
+                    else "Thumbnail saved • Tap eye icon to view",
+                    tone = StatusPillTone.SUCCESS
+                )
             }
+        )
+    }
+
+    // Live Download Inspector (`i` Sheet) with rolling odometer digits
+    inspectorItemId?.let { id ->
+        val dl = queue.firstOrNull { it.id == id }
+        if (dl == null) {
+            inspectorItemId = null
+        } else {
+            DownloadInspectorSheet(
+                item = dl,
+                activeThreads = activeThreadsById[dl.id] ?: 0,
+                scrimColor = sheetScrim,
+                onPause = { haptics.tap(); app.downloadEngine.pause(dl.id) },
+                onResume = { haptics.tap(); app.downloadEngine.resume(dl.id) },
+                onCancel = { haptics.tap(); app.downloadEngine.cancel(dl.id); inspectorItemId = null },
+                onOpenSourcePage = { url -> inspectorItemId = null; onOpenSourcePage(url) },
+                onDismiss = { inspectorItemId = null }
+            )
+        }
+    }
+
+    // Vault File Details / Info Sheet (clickable source domain, download link, SHA-256 fingerprint)
+    infoItem?.let { dl ->
+        val folderName = remember(folders, dl.folderId) {
+            folders.firstOrNull { it.id == dl.folderId }?.name ?: "Unfiled"
+        }
+        VaultFileInfoSheet(
+            item = dl,
+            folderName = folderName,
+            scrimColor = sheetScrim,
+            onOpenSourcePage = { url -> infoItem = null; onOpenSourcePage(url) },
+            onDismiss = { infoItem = null }
         )
     }
 }
@@ -1588,6 +1733,8 @@ private fun VaultVideoCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onOpenSourcePage: () -> Unit,
+    onShowInfo: () -> Unit,
     onAssignTags: () -> Unit,
     onRename: () -> Unit,
     onSetCustomThumbnail: () -> Unit,
@@ -1595,21 +1742,24 @@ private fun VaultVideoCard(
     onExportPublic: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val ext = LocalRonnyColors.current
+    val context = LocalContext.current
+    val haptics = LocalRonnyHaptics.current
     var menuOpen by remember { mutableStateOf(false) }
     val isAudio = item.mimeType.startsWith("audio/")
     val badgeInk = Color(0xFFF8FAFC)
+    val cardShape = RoundedCornerShape(16.dp)
+    val srcPageUrl = item.effectiveSourcePageUrl
+    val dlUrl = item.effectiveDownloadUrl
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .ronnyPressScale(0.96f)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(cardShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) accent else ext.borderSubtle,
-                shape = RoundedCornerShape(16.dp)
+            .then(
+                if (selected) Modifier.border(2.dp, accent, cardShape)
+                else Modifier.ronnySpecularBorder(cardShape, width = 0.75.dp)
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
@@ -1640,10 +1790,10 @@ private fun VaultVideoCard(
                 // Discreet monochrome file placeholder (thumbnails hidden by default)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        if (isAudio) Icons.Rounded.Audiotrack else Icons.Rounded.Videocam,
+                        if (isAudio) Icons.Rounded.Audiotrack else RonnyIcons.Video,
                         null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                     if (!showThumbnails && !isAudio) {
                         Spacer(Modifier.height(4.dp))
@@ -1672,7 +1822,7 @@ private fun VaultVideoCard(
             )
             if (selected) {
                 Icon(
-                    Icons.Rounded.CheckCircle,
+                    RonnyIcons.CheckCircle,
                     "Selected",
                     tint = accent,
                     modifier = Modifier
@@ -1730,25 +1880,85 @@ private fun VaultVideoCard(
                         Icon(Icons.Rounded.MoreVert, "More", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Play") }, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) }, onClick = { menuOpen = false; onClick() })
+                        DropdownMenuItem(
+                            text = { Text("Play") },
+                            leadingIcon = { Icon(RonnyIcons.Play, null, modifier = Modifier.size(18.dp)) },
+                            onClick = { menuOpen = false; onClick() }
+                        )
+                        if (!srcPageUrl.isNullOrBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Open Source Page") },
+                                leadingIcon = { Icon(RonnyIcons.Share, null, modifier = Modifier.size(18.dp)) },
+                                onClick = { menuOpen = false; onOpenSourcePage() }
+                            )
+                        }
+                        if (!dlUrl.isNullOrBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Copy Download Link") },
+                                leadingIcon = { Icon(RonnyIcons.Copy, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuOpen = false
+                                    copyToClipboard(context, "Download Link", dlUrl)
+                                    haptics.confirm()
+                                    RonnyStatusPillController.show(
+                                        message = "Download link copied",
+                                        icon = RonnyIcons.Copy,
+                                        tone = StatusPillTone.ACCENT
+                                    )
+                                }
+                            )
+                        }
+                        if (!srcPageUrl.isNullOrBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Copy Source Page Link") },
+                                leadingIcon = { Icon(RonnyIcons.Copy, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    menuOpen = false
+                                    copyToClipboard(context, "Source Page Link", srcPageUrl)
+                                    haptics.confirm()
+                                    RonnyStatusPillController.show(
+                                        message = "Source page link copied",
+                                        icon = RonnyIcons.Copy,
+                                        tone = StatusPillTone.ACCENT
+                                    )
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("File Info / Details") },
+                            leadingIcon = { Icon(RonnyIcons.Info, null, modifier = Modifier.size(18.dp)) },
+                            onClick = { menuOpen = false; onShowInfo() }
+                        )
                         DropdownMenuItem(
                             text = { Text("Assign Tags") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, null) },
+                            leadingIcon = { Icon(RonnyIcons.Tag, null, modifier = Modifier.size(18.dp)) },
                             onClick = { menuOpen = false; onAssignTags() }
                         )
                         if (!isAudio) {
                             DropdownMenuItem(
                                 text = { Text("Set Custom Thumbnail") },
-                                leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                                leadingIcon = { Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp)) },
                                 onClick = { menuOpen = false; onSetCustomThumbnail() }
                             )
                         }
-                        DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuOpen = false; onRename() })
-                        DropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null) }, onClick = { menuOpen = false; onMove() })
-                        DropdownMenuItem(text = { Text("Export to Public Downloads") }, leadingIcon = { Icon(Icons.Rounded.Upload, null) }, onClick = { menuOpen = false; onExportPublic() })
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(18.dp)) },
+                            onClick = { menuOpen = false; onRename() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move to Folder") },
+                            leadingIcon = { Icon(RonnyIcons.Folder, null, modifier = Modifier.size(18.dp)) },
+                            onClick = { menuOpen = false; onMove() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Export to Public Downloads") },
+                            leadingIcon = { Icon(RonnyIcons.Upload, null, modifier = Modifier.size(18.dp)) },
+                            onClick = { menuOpen = false; onExportPublic() }
+                        )
                         DropdownMenuItem(
                             text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(RonnyIcons.Trash, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
                             onClick = { menuOpen = false; onDelete() }
                         )
                     }
@@ -1793,23 +2003,26 @@ private fun QueueDownloadRow(
     item: DownloadEntity,
     activeThreads: Int,
     accent: Color,
+    onInspect: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val ext = LocalRonnyColors.current
     val status = item.downloadStatus
     val pct = (item.progress * 100f).toInt().coerceIn(0, 100)
     val eta = if (status == DownloadStatus.DOWNLOADING && item.totalBytes > item.downloadedBytes) {
         FormatUtils.formatEta(item.totalBytes - item.downloadedBytes, item.speedBytesPerSec)
     } else ""
+    val cardShape = RoundedCornerShape(16.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .animateContentSize(RonnyMotion.weightedIntSize())
+            .clip(cardShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, ext.borderSubtle, RoundedCornerShape(16.dp))
+            .ronnySpecularBorder(cardShape, width = 0.75.dp)
+            .clickable(onClick = onInspect)
             .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1841,30 +2054,79 @@ private fun QueueDownloadRow(
                         )
                     }
                 }
-                val statusText = when (status) {
-                    DownloadStatus.QUEUED -> "Queued..."
-                    DownloadStatus.DOWNLOADING -> "${FormatUtils.formatSpeed(item.speedBytesPerSec)} • $pct%${if (eta.isNotBlank()) " • $eta" else ""}"
-                    DownloadStatus.MERGING -> "Assembling into Private Vault..."
-                    DownloadStatus.PAUSED -> "Paused • $pct%"
-                    DownloadStatus.FAILED -> item.errorMessage ?: "Failed"
-                    else -> status.name
+                when (status) {
+                    DownloadStatus.DOWNLOADING -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            RollingNumberText(
+                                text = FormatUtils.formatSpeed(item.speedBytesPerSec),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text("•", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            RollingNumberText(
+                                text = "$pct%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (eta.isNotBlank()) {
+                                Text("• $eta", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    DownloadStatus.PAUSED -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Paused •", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            RollingNumberText(
+                                text = "$pct%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    else -> {
+                        val statusText = when (status) {
+                            DownloadStatus.QUEUED -> "Queued..."
+                            DownloadStatus.MERGING -> "Assembling into Private Vault..."
+                            DownloadStatus.FAILED -> item.errorMessage ?: "Failed"
+                            else -> status.name
+                        }
+                        Text(
+                            statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                    }
                 }
-                Text(
-                    statusText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
-                )
+            }
+            IconButton(onClick = onInspect, modifier = Modifier.size(34.dp)) {
+                Icon(RonnyIcons.Info, "Inspect download", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
             }
             if (status == DownloadStatus.DOWNLOADING || status == DownloadStatus.QUEUED) {
-                IconButton(onClick = onPause) { Icon(Icons.Rounded.Pause, "Pause", tint = accent) }
+                IconButton(onClick = onPause, modifier = Modifier.size(34.dp)) {
+                    Icon(RonnyIcons.Pause, "Pause", tint = accent, modifier = Modifier.size(18.dp))
+                }
             } else if (status == DownloadStatus.PAUSED || status == DownloadStatus.FAILED) {
-                IconButton(onClick = onResume) {
-                    Icon(if (status == DownloadStatus.FAILED) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow, "Resume", tint = accent)
+                IconButton(onClick = onResume, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        if (status == DownloadStatus.FAILED) RonnyIcons.RotateCw else RonnyIcons.Play,
+                        "Resume",
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
-            IconButton(onClick = onCancel) {
-                Icon(Icons.Rounded.Close, "Cancel", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onCancel, modifier = Modifier.size(34.dp)) {
+                Icon(RonnyIcons.Close, "Cancel", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
             }
         }
         Spacer(Modifier.height(8.dp))

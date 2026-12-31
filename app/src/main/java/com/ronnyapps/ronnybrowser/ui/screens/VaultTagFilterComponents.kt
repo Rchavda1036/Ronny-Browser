@@ -91,6 +91,7 @@ import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
 import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
+import com.ronnyapps.ronnybrowser.ui.theme.ronnySpecularBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -256,33 +257,34 @@ fun VaultFloatingBulkActionBar(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
+        val barShape = RoundedCornerShape(24.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(barShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f))
-                .border(1.dp, ext.borderSubtle, RoundedCornerShape(24.dp))
+                .ronnySpecularBorder(barShape, width = 0.75.dp)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             BulkDockButton(
-                icon = Icons.AutoMirrored.Rounded.Label,
+                icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Tag,
                 label = "Tag ($selectedCount)",
                 tint = accent,
                 modifier = Modifier.weight(1f),
                 onClick = { haptics.tap(); onTag() }
             )
             BulkDockButton(
-                icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Folder,
                 label = "Move",
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
                 onClick = { haptics.tap(); onMove() }
             )
             BulkDockButton(
-                icon = Icons.Rounded.Delete,
+                icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Trash,
                 label = "Delete",
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.weight(1f),
@@ -891,7 +893,7 @@ fun VaultInlineSizeFilterPanel(
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, ext.borderSubtle, RoundedCornerShape(16.dp))
+            .ronnySpecularBorder(RoundedCornerShape(16.dp), width = 0.75.dp)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {

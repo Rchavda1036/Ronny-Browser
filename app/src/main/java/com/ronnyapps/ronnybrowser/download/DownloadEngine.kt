@@ -69,7 +69,8 @@ class DownloadEngine(
     val vaultStorage: VaultStorage,
     private val settingsRepository: SettingsRepository,
     private val videoMarkerDao: VideoMarkerDao? = null,
-    private val tagDao: com.ronnyapps.ronnybrowser.data.local.TagDao? = null
+    private val tagDao: com.ronnyapps.ronnybrowser.data.local.TagDao? = null,
+    private val ledgerDao: com.ronnyapps.ronnybrowser.data.local.DownloadSourceLedgerDao? = null
 ) {
     companion object {
         private const val IO_BUFFER_SIZE = 64 * 1024 // 64 KB high-throughput buffer
@@ -196,12 +197,18 @@ class DownloadEngine(
         val cleanTitle = SmartUrlUtils.sanitizeFileName(customTitle, "Video")
         val fileName = "$cleanTitle.$ext"
 
+        val headersMap = media.headers
+        val capturedPage = media.pageUrl.ifBlank {
+            headersMap["Referer"] ?: headersMap["referer"] ?: ""
+        }
         val entity = DownloadEntity(
             id = id,
             title = cleanTitle,
             fileName = fileName,
             sourceUrl = overrideUrl,
-            pageUrl = media.pageUrl,
+            pageUrl = capturedPage,
+            sourcePageUrl = capturedPage.ifBlank { null },
+            downloadUrl = overrideUrl,
             headersJson = media.headersToJson(),
             mimeType = if (isHls) "video/mp2t" else media.mimeType,
             extension = ext,
@@ -1327,13 +1334,214 @@ class DownloadEngine(
             isAudio = isAudio
         )
         val finalDuration = if (detectedDuration > 0L) detectedDuration else entity.durationMs
+        val finalSize = targetFile.length()
         downloadDao.markCompleted(
             id = entity.id,
             localPath = targetFile.absolutePath,
             thumbnailPath = thumbPath,
-            finalSize = targetFile.length(),
+            finalSize = finalSize,
             durationMs = finalDuration
         )
+
+        // Launch link preservation asynchronously so the 8-thread download & playback finish instantly
+        val srcPage = entity.effectiveSourcePageUrl
+        val dlUrl = entity.effectiveDownloadUrl
+        scope.launch(Dispatchers.IO) {
+            recordLinksAndFingerprint(
+                downloadId = entity.id,
+                targetFile = targetFile,
+                fileName = entity.fileName,
+                sourcePageUrl = srcPage,
+                downloadUrl = dlUrl,
+                embedMp4 = Mp4MetadataHelper.supportsEmbedding(entity.extension)
+            )
+        }
+
+        com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+            message = "Saved to Vault • Tap to Play",
+            icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.CheckCircle,
+            tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.SUCCESS,
+            durationMs = 3600L,
+            onTap = {
+                val intent = Intent(context, com.ronnyapps.ronnybrowser.player.PlayerActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(com.ronnyapps.ronnybrowser.player.PlayerActivity.EXTRA_URL, targetFile.absolutePath)
+                    putExtra(com.ronnyapps.ronnybrowser.player.PlayerActivity.EXTRA_TITLE, entity.title)
+                    putExtra(com.ronnyapps.ronnybrowser.player.PlayerActivity.EXTRA_IS_LOCAL, true)
+                    putExtra(com.ronnyapps.ronnybrowser.player.PlayerActivity.EXTRA_VIDEO_ID, entity.id)
+                }
+                context.startActivity(intent)
+            }
+        )
+    }
+
+    private suspend fun recordLinksAndFingerprint(
+        downloadId: String,
+        targetFile: File,
+        fileName: String,
+        sourcePageUrl: String?,
+        downloadUrl: String?,
+        embedMp4: Boolean
+    ) {
+        if (!targetFile.exists()) return
+        if (embedMp4 && (!sourcePageUrl.isNullOrBlank() || !downloadUrl.isNullOrBlank())) {
+            val existingEmbedded = Mp4MetadataHelper.readRonnyMetadata(targetFile)
+            val alreadyHas = (sourcePageUrl.isNullOrBlank() || existingEmbedded?.sourcePageUrl == sourcePageUrl) &&
+                (downloadUrl.isNullOrBlank() || existingEmbedded?.downloadUrl == downloadUrl)
+            if (!alreadyHas) {
+                Mp4MetadataHelper.embedRonnyMetadata(targetFile, sourcePageUrl, downloadUrl)
+            }
+        }
+        val sha256 = Mp4MetadataHelper.computeSha256(targetFile) ?: return
+        downloadDao.updateFileSha256(downloadId, sha256)
+        if (!sourcePageUrl.isNullOrBlank() || !downloadUrl.isNullOrBlank()) {
+            ledgerDao?.upsert(
+                com.ronnyapps.ronnybrowser.data.local.DownloadSourceLedgerEntity(
+                    fileSha256 = sha256,
+                    sourcePageUrl = sourcePageUrl,
+                    downloadUrl = downloadUrl,
+                    originalFileName = fileName
+                )
+            )
+        }
+    }
+
+    /**
+     * Ensures an MP4/M4V/M4A file carries embedded `ronny_source_url` / `ronny_download_url` metadata
+     * AND updates the persistent SHA-256 ledger before exporting to public device storage.
+     */
+    suspend fun ensureEmbeddedAndLedgerSynced(item: DownloadEntity): Unit = withContext(Dispatchers.IO) {
+        val file = File(item.localPath)
+        if (!file.exists()) return@withContext
+        recordLinksAndFingerprint(
+            downloadId = item.id,
+            targetFile = file,
+            fileName = item.fileName,
+            sourcePageUrl = item.effectiveSourcePageUrl,
+            downloadUrl = item.effectiveDownloadUrl,
+            embedMp4 = Mp4MetadataHelper.supportsEmbedding(item.extension)
+        )
+    }
+
+    /**
+     * Imports user-selected local files strictly into the Private Vault and recovers their original
+     * `sourcePageUrl` / `downloadUrl` automatically from embedded MP4 metadata (Layer B) and the
+     * persistent Room SHA-256 fingerprint ledger (Layer A).
+     */
+    suspend fun importFilesToVault(
+        uris: List<android.net.Uri>,
+        targetFolderId: Long? = null
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        vaultStorage.ensureInitialized()
+        var importedCount = 0
+        var restoredLinkCount = 0
+
+        uris.forEach { uri ->
+            runCatching {
+                val resolver = context.contentResolver
+                var displayName = "Imported_${System.currentTimeMillis()}"
+                var mimeType = resolver.getType(uri) ?: "video/mp4"
+                resolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val name = cursor.getString(0)
+                        if (!name.isNullOrBlank()) displayName = name
+                    }
+                }
+                val ext = displayName.substringAfterLast('.', "").lowercase()
+                    .takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
+                    ?: when {
+                        mimeType.startsWith("audio/") -> "mp3"
+                        mimeType.contains("webm") -> "webm"
+                        mimeType.contains("matroska") -> "mkv"
+                        else -> "mp4"
+                    }
+                if (mimeType == "application/octet-stream") {
+                    mimeType = when (ext) {
+                        "mp3" -> "audio/mpeg"
+                        "m4a" -> "audio/mp4"
+                        "webm" -> "video/webm"
+                        "mkv" -> "video/x-matroska"
+                        else -> "video/mp4"
+                    }
+                }
+
+                val baseTitle = SmartUrlUtils.sanitizeFileName(displayName.substringBeforeLast('.'), "Imported Video")
+                val id = UUID.randomUUID().toString()
+                val destFile = vaultStorage.createTargetFile(id, baseTitle, ext)
+
+                resolver.openInputStream(uri)?.use { input ->
+                    java.io.BufferedOutputStream(FileOutputStream(destFile), IO_BUFFER_SIZE).use { out ->
+                        val buf = ByteArray(IO_BUFFER_SIZE)
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r == -1) break
+                            out.write(buf, 0, r)
+                        }
+                    }
+                } ?: return@runCatching
+
+                // Dual-layer recovery: Layer B (embedded MP4 tags) + Layer A (SHA-256 ledger)
+                val embedded = if (Mp4MetadataHelper.supportsEmbedding(ext)) {
+                    Mp4MetadataHelper.readRonnyMetadata(destFile)
+                } else null
+                val sha256 = Mp4MetadataHelper.computeSha256(destFile)
+                val ledgerEntry = sha256?.let { ledgerDao?.getBySha256(it) }
+
+                val restoredSource = embedded?.sourcePageUrl?.takeIf { it.isNotBlank() }
+                    ?: ledgerEntry?.sourcePageUrl?.takeIf { it.isNotBlank() }
+                val restoredDownload = embedded?.downloadUrl?.takeIf { it.isNotBlank() }
+                    ?: ledgerEntry?.downloadUrl?.takeIf { it.isNotBlank() }
+
+                val isAudio = mimeType.startsWith("audio/")
+                val (thumbPath, detectedDuration) = vaultStorage.extractMetadataAndThumbnail(
+                    downloadId = id,
+                    mediaFile = destFile,
+                    isAudio = isAudio
+                )
+
+                val entity = DownloadEntity(
+                    id = id,
+                    title = baseTitle,
+                    fileName = "$baseTitle.$ext",
+                    sourceUrl = restoredDownload.orEmpty(),
+                    pageUrl = restoredSource.orEmpty(),
+                    sourcePageUrl = restoredSource,
+                    downloadUrl = restoredDownload.orEmpty(),
+                    fileSha256 = sha256,
+                    mimeType = mimeType,
+                    extension = ext,
+                    folderId = targetFolderId,
+                    status = DownloadStatus.COMPLETED.name,
+                    progress = 1f,
+                    downloadedBytes = destFile.length(),
+                    totalBytes = destFile.length(),
+                    durationMs = detectedDuration,
+                    localPath = destFile.absolutePath,
+                    thumbnailPath = thumbPath
+                )
+                downloadDao.upsert(entity)
+
+                // Backfill ledger if recovered solely from embedded metadata
+                if (sha256 != null && ledgerEntry == null && (restoredSource != null || restoredDownload != null)) {
+                    ledgerDao?.upsert(
+                        com.ronnyapps.ronnybrowser.data.local.DownloadSourceLedgerEntity(
+                            fileSha256 = sha256,
+                            sourcePageUrl = restoredSource,
+                            downloadUrl = restoredDownload,
+                            originalFileName = entity.fileName
+                        )
+                    )
+                }
+
+                importedCount++
+                if (restoredSource != null || restoredDownload != null) restoredLinkCount++
+            }
+        }
+        importedCount to restoredLinkCount
     }
 
     private fun fetchBytesWithRetry(url: String, headers: Map<String, String>, retries: Int = 4): ByteArray {

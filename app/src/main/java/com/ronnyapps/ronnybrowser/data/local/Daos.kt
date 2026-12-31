@@ -172,6 +172,9 @@ interface DownloadDao {
         now: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE downloads SET fileSha256 = :sha256, updatedAt = :now WHERE id = :id")
+    suspend fun updateFileSha256(id: String, sha256: String, now: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
 
@@ -278,4 +281,19 @@ interface VideoMarkerDao {
 
     @Query("DELETE FROM video_markers WHERE videoId IN (:videoIds)")
     suspend fun deleteForVideos(videoIds: List<String>)
+}
+
+@Dao
+interface DownloadSourceLedgerDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: DownloadSourceLedgerEntity)
+
+    @Query("SELECT * FROM download_source_ledger WHERE fileSha256 = :sha256 LIMIT 1")
+    suspend fun getBySha256(sha256: String): DownloadSourceLedgerEntity?
+
+    @Query("SELECT COUNT(*) FROM download_source_ledger")
+    suspend fun count(): Int
+
+    @Query("DELETE FROM download_source_ledger")
+    suspend fun clearAll()
 }

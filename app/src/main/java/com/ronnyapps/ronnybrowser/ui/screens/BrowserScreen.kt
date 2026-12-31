@@ -143,11 +143,16 @@ import com.ronnyapps.ronnybrowser.media.MediaSniffer
 import com.ronnyapps.ronnybrowser.player.PlayerActivity
 import com.ronnyapps.ronnybrowser.player.WebFullscreenOverlay
 import com.ronnyapps.ronnybrowser.ui.components.MediaDownloadSheet
+import com.ronnyapps.ronnybrowser.ui.components.RollingNumberText
+import com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController
+import com.ronnyapps.ronnybrowser.ui.components.StatusPillTone
+import com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
 import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
 import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
+import com.ronnyapps.ronnybrowser.ui.theme.ronnySpecularBorder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -370,6 +375,11 @@ fun BrowserScreen(
                             currentPageMediaCount = nonDrmMedia.size,
                             onDownloadCurrentPageMedia = { mediaSheetOpen = true },
                             onDismissCurrentPageMedia = { viewModel.dismissVaultPromptForCurrentPage() },
+                            onOpenSourcePage = { url ->
+                                vaultUnlocked = false
+                                currentScreen = AppOverlayScreen.BROWSER
+                                viewModel.openNewTab(url = url, isIncognito = false, switchToIt = true)
+                            },
                             onBack = {
                                 vaultUnlocked = false
                                 currentScreen = AppOverlayScreen.BROWSER
@@ -602,7 +612,7 @@ fun BrowserScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(Icons.Rounded.FindInPage, null, tint = accent, modifier = Modifier.size(18.dp))
+                                            Icon(RonnyIcons.Search, null, tint = accent, modifier = Modifier.size(18.dp))
                                             BasicTextField(
                                                 value = findState.query,
                                                 onValueChange = { viewModel.updateFindQuery(it) },
@@ -625,13 +635,13 @@ fun BrowserScreen(
                                                 )
                                             }
                                             IconButton(onClick = { haptics.tick(); viewModel.findNext(false) }, modifier = Modifier.size(30.dp)) {
-                                                Icon(Icons.Rounded.KeyboardArrowUp, "Previous", tint = MaterialTheme.colorScheme.onSurface)
+                                                Icon(RonnyIcons.ChevronUp, "Previous", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(onClick = { haptics.tick(); viewModel.findNext(true) }, modifier = Modifier.size(30.dp)) {
-                                                Icon(Icons.Rounded.KeyboardArrowDown, "Next", tint = MaterialTheme.colorScheme.onSurface)
+                                                Icon(RonnyIcons.ChevronDown, "Next", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(onClick = { haptics.tap(); viewModel.toggleFindInPage(false) }, modifier = Modifier.size(30.dp)) {
-                                                Icon(Icons.Rounded.Close, "Close", tint = MaterialTheme.colorScheme.onSurface)
+                                                Icon(RonnyIcons.Close, "Close", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }
@@ -643,6 +653,7 @@ fun BrowserScreen(
                             var detentFiredDir by remember { mutableStateOf(0) }
                             val navBg = chromeBg.copy(alpha = 0.96f)
                             val swipeThreshold = 96f
+                            val dockShape = if (isTablet) RoundedCornerShape(32.dp) else RoundedCornerShape(0.dp)
 
                             val dockModifier = if (isTablet) {
                                 Modifier
@@ -656,8 +667,8 @@ fun BrowserScreen(
 
                             Surface(
                                 color = navBg,
-                                shape = if (isTablet) RoundedCornerShape(32.dp) else RoundedCornerShape(0.dp),
-                                shadowElevation = if (isTablet) 10.dp else 0.dp,
+                                shape = dockShape,
+                                shadowElevation = if (isTablet) 12.dp else 0.dp,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .graphicsLayer {
@@ -665,10 +676,9 @@ fun BrowserScreen(
                                         alpha = barReveal.coerceIn(0f, 1f)
                                     }
                                     .then(dockModifier)
-                                    .border(
-                                        width = if (isTablet) 1.dp else 0.5.dp,
-                                        color = ext.borderSubtle,
-                                        shape = if (isTablet) RoundedCornerShape(32.dp) else RoundedCornerShape(0.dp)
+                                    .ronnySpecularBorder(
+                                        shape = dockShape,
+                                        width = 0.75.dp
                                     )
                                     .then(if (!isTablet) Modifier.navigationBarsPadding() else Modifier)
                                     .pointerInput(tabs.size, barsVisible) {
@@ -724,9 +734,10 @@ fun BrowserScreen(
                                         enabled = canBack && barsVisible
                                     ) {
                                         Icon(
-                                            Icons.AutoMirrored.Rounded.ArrowBack,
+                                            RonnyIcons.ArrowLeft,
                                             contentDescription = "Back",
-                                            tint = if (canBack) chromeInk else chromeInk.copy(alpha = 0.30f)
+                                            tint = if (canBack) chromeInk else chromeInk.copy(alpha = 0.28f),
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
 
@@ -740,13 +751,14 @@ fun BrowserScreen(
                                         enabled = canFwd && barsVisible
                                     ) {
                                         Icon(
-                                            Icons.AutoMirrored.Rounded.ArrowForward,
+                                            RonnyIcons.ArrowRight,
                                             contentDescription = "Forward",
-                                            tint = if (canFwd) chromeInk else chromeInk.copy(alpha = 0.30f)
+                                            tint = if (canFwd) chromeInk else chromeInk.copy(alpha = 0.28f),
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
 
-                                    // 3. Center Hero Ronny Button (R)
+                                    // 3. Center Hero Ronny Button (R) — untouched!
                                     RonnyHeroButton(
                                         activeDownloadCount = downloadAgg.activeCount,
                                         downloadProgress = downloadAgg.averageProgress,
@@ -770,13 +782,14 @@ fun BrowserScreen(
                                         enabled = barsVisible
                                     ) {
                                         Icon(
-                                            Icons.Rounded.Home,
+                                            RonnyIcons.Home,
                                             contentDescription = "Home",
-                                            tint = if (isHome) accent else chromeInk
+                                            tint = if (isHome) accent else chromeInk,
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
 
-                                    // 5. Tabs count badge
+                                    // 5. Tabs rolling odometer badge
                                     TabsBadgeButton(
                                         count = tabs.size,
                                         ink = chromeInk,
@@ -871,7 +884,7 @@ fun BrowserScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     QuickToggleTile(
-                        icon = Icons.Rounded.Palette,
+                        icon = RonnyIcons.Palette,
                         label = "Theme",
                         active = false,
                         accent = ext.accentPrimary,
@@ -884,7 +897,7 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     )
                     QuickToggleTile(
-                        icon = Icons.Rounded.VisibilityOff,
+                        icon = RonnyIcons.EyeOff,
                         label = "Private",
                         active = isIncognito,
                         accent = ext.incognitoAccent,
@@ -897,7 +910,7 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     )
                     QuickToggleTile(
-                        icon = Icons.Rounded.DarkMode,
+                        icon = RonnyIcons.Moon,
                         label = "Web Dark",
                         active = settings.forceDarkWebpages,
                         accent = ext.accentPrimary,
@@ -909,7 +922,7 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     )
                     QuickToggleTile(
-                        icon = Icons.Rounded.Shield,
+                        icon = RonnyIcons.Shield,
                         label = "AdBlock",
                         active = siteAdBlockEnabled,
                         accent = ext.accentPrimary,
@@ -928,7 +941,7 @@ fun BrowserScreen(
                         modifier = Modifier.weight(1f)
                     )
                     QuickToggleTile(
-                        icon = Icons.Rounded.DesktopWindows,
+                        icon = RonnyIcons.Monitor,
                         label = "Desktop",
                         active = activeTab?.isDesktopMode == true,
                         accent = ext.accentPrimary,
@@ -944,11 +957,11 @@ fun BrowserScreen(
 
                 Spacer(Modifier.height(14.dp))
                 HorizontalDivider(color = ext.borderSubtle)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
 
                 // Main Menu Action List
                 MenuActionRow(
-                    icon = Icons.Rounded.FolderSpecial,
+                    icon = RonnyIcons.Folder,
                     label = "Downloads & Private Vault",
                     trailingText = if (downloadAgg.activeCount > 0) {
                         "${downloadAgg.activeCount} active • ${(downloadAgg.averageProgress * 100).toInt()}%"
@@ -963,7 +976,7 @@ fun BrowserScreen(
 
                 if (hasDetectedMedia) {
                     MenuActionRow(
-                        icon = Icons.Rounded.Videocam,
+                        icon = RonnyIcons.Video,
                         label = "Page Media (${nonDrmMedia.size})",
                         trailingText = "Download / Play",
                         highlight = true,
@@ -975,7 +988,7 @@ fun BrowserScreen(
                     }
                 } else if (!isHome) {
                     MenuActionRow(
-                        icon = Icons.Rounded.Videocam,
+                        icon = RonnyIcons.Video,
                         label = "Page Media",
                         trailingText = if (activeTab?.drmDetectedOnPage == true) "DRM Protected" else "None yet",
                         highlight = false,
@@ -993,7 +1006,7 @@ fun BrowserScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MenuActionRow(
-                        icon = Icons.Rounded.Bookmark,
+                        icon = RonnyIcons.Bookmark,
                         label = "Bookmarks",
                         modifier = Modifier.weight(1f)
                     ) {
@@ -1002,11 +1015,13 @@ fun BrowserScreen(
                         currentScreen = AppOverlayScreen.BOOKMARKS
                     }
                     if (!isHome) {
+                        val saveShape = RoundedCornerShape(12.dp)
                         Row(
                             modifier = Modifier
                                 .ronnyPressScale(0.94f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(saveShape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .ronnySpecularBorder(saveShape, width = 0.75.dp)
                                 .clickable {
                                     haptics.tap()
                                     ronnySheetOpen = false
@@ -1014,13 +1029,13 @@ fun BrowserScreen(
                                 }
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                RonnyIcons.Star,
                                 contentDescription = "Bookmark This Page",
                                 tint = if (isBookmarked) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 if (isBookmarked) "Saved" else "Save",
@@ -1031,14 +1046,14 @@ fun BrowserScreen(
                     }
                 }
 
-                MenuActionRow(icon = Icons.Rounded.History, label = "History") {
+                MenuActionRow(icon = RonnyIcons.History, label = "History") {
                     haptics.tap()
                     ronnySheetOpen = false
                     currentScreen = AppOverlayScreen.HISTORY
                 }
 
                 if (!isHome) {
-                    MenuActionRow(icon = Icons.Rounded.FindInPage, label = "Find in Page") {
+                    MenuActionRow(icon = RonnyIcons.Search, label = "Find in Page") {
                         haptics.tap()
                         ronnySheetOpen = false
                         viewModel.toggleFindInPage(true)
@@ -1048,7 +1063,7 @@ fun BrowserScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MenuActionRow(
-                            icon = Icons.Rounded.Share,
+                            icon = RonnyIcons.Share,
                             label = "Share URL",
                             modifier = Modifier.weight(1f)
                         ) {
@@ -1062,7 +1077,7 @@ fun BrowserScreen(
                             context.startActivity(Intent.createChooser(send, "Share link"))
                         }
                         MenuActionRow(
-                            icon = Icons.Rounded.ContentCopy,
+                            icon = RonnyIcons.Copy,
                             label = "Copy URL",
                             modifier = Modifier.weight(1f)
                         ) {
@@ -1070,12 +1085,12 @@ fun BrowserScreen(
                             ronnySheetOpen = false
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("URL", activeUrl))
-                            Toast.makeText(context, "Copied URL", Toast.LENGTH_SHORT).show()
+                            RonnyStatusPillController.show("Link copied to clipboard", RonnyIcons.Copy, StatusPillTone.ACCENT)
                         }
                     }
                 }
 
-                MenuActionRow(icon = Icons.Rounded.Settings, label = "Settings") {
+                MenuActionRow(icon = RonnyIcons.Settings, label = "Settings") {
                     haptics.tap()
                     ronnySheetOpen = false
                     currentScreen = AppOverlayScreen.SETTINGS
@@ -1113,16 +1128,17 @@ fun BrowserScreen(
                 ) {
                     AppThemeId.entries.forEach { t ->
                         val selected = settings.themeId == t
+                        val swatchShape = RoundedCornerShape(14.dp)
                         Column(
                             modifier = Modifier
                                 .width(92.dp)
                                 .ronnyPressScale(0.94f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(swatchShape)
                                 .background(Color(t.surfaceContainerHex))
                                 .border(
-                                    width = if (selected) 2.dp else 1.dp,
+                                    width = if (selected) 1.75.dp else 0.75.dp,
                                     color = if (selected) ext.accentPrimary else Color(t.outlineHex),
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = swatchShape
                                 )
                                 .clickable {
                                     haptics.tick()
@@ -1140,7 +1156,7 @@ fun BrowserScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (selected) {
-                                    Icon(Icons.Rounded.Check, null, tint = Color(t.onBackgroundHex), modifier = Modifier.size(16.dp))
+                                    Icon(RonnyIcons.Check, null, tint = Color(t.onBackgroundHex), modifier = Modifier.size(16.dp))
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
@@ -1198,7 +1214,11 @@ fun BrowserScreen(
                     initialTagIds = initialTagIds
                 )
                 mediaSheetOpen = false
-                Toast.makeText(context, "Downloading in background to Private Vault", Toast.LENGTH_SHORT).show()
+                RonnyStatusPillController.show(
+                    message = "Saving to Vault • ${settings.downloadThreadCount} Threads",
+                    icon = RonnyIcons.Download,
+                    tone = StatusPillTone.ACCENT
+                )
             }
         )
     }
@@ -1218,7 +1238,7 @@ fun BrowserScreen(
                 haptics.confirm()
                 viewModel.saveBookmark(existing?.id ?: 0L, t, u, f, pin)
                 showBookmarkEditor = false
-                Toast.makeText(context, "Bookmark saved", Toast.LENGTH_SHORT).show()
+                RonnyStatusPillController.show("Bookmark saved", RonnyIcons.Bookmark, StatusPillTone.SUCCESS)
             },
             onDelete = existing?.let { ex ->
                 { viewModel.deleteBookmark(ex); showBookmarkEditor = false }
@@ -1346,10 +1366,9 @@ private fun QuickToggleTile(
                     if (active) accent.copy(alpha = 0.20f)
                     else MaterialTheme.colorScheme.surfaceContainerHigh
                 )
-                .border(
-                    width = 1.dp,
-                    color = if (active) accent else MaterialTheme.colorScheme.outlineVariant,
-                    shape = CircleShape
+                .then(
+                    if (active) Modifier.border(1.2.dp, accent, CircleShape)
+                    else Modifier.ronnySpecularBorder(CircleShape, width = 0.75.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -1395,7 +1414,7 @@ private fun MenuActionRow(
             icon,
             label,
             tint = if (highlight) accent else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(20.dp)
         )
         Text(
             label,
@@ -1430,10 +1449,10 @@ private fun TabsBadgeButton(
             modifier = Modifier
                 .size(23.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .border(1.8.dp, accent, RoundedCornerShape(6.dp)),
+                .border(1.75.dp, accent, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(
+            RollingNumberText(
                 text = if (count > 99) "99" else "$count",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -1527,7 +1546,7 @@ private fun OmniboxSearchOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             IconButton(onClick = onDismiss) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close", tint = MaterialTheme.colorScheme.onBackground)
+                Icon(RonnyIcons.ArrowLeft, "Close", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(22.dp))
             }
             Row(
                 modifier = Modifier
@@ -1560,7 +1579,7 @@ private fun OmniboxSearchOverlay(
                 )
                 if (text.isNotEmpty()) {
                     IconButton(onClick = { text = ""; onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.Close, "Clear", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                        Icon(RonnyIcons.Close, "Clear", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     }
                 } else {
                     IconButton(
@@ -1571,7 +1590,7 @@ private fun OmniboxSearchOverlay(
                         },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Rounded.ContentPaste, "Paste & Go", tint = accent, modifier = Modifier.size(18.dp))
+                        Icon(RonnyIcons.Copy, "Paste & Go", tint = accent, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1588,7 +1607,7 @@ private fun OmniboxSearchOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Rounded.Search, null, tint = accent)
+                        Icon(RonnyIcons.Search, null, tint = accent, modifier = Modifier.size(19.dp))
                         Text(
                             "Search Google / Go to \"$text\"",
                             fontWeight = FontWeight.SemiBold,
@@ -1609,10 +1628,10 @@ private fun OmniboxSearchOverlay(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        if (sug.isBookmark) Icons.Rounded.Bookmark else Icons.Rounded.History,
+                        if (sug.isBookmark) RonnyIcons.Bookmark else RonnyIcons.History,
                         null,
                         tint = if (sug.isBookmark) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

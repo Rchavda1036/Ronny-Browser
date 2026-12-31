@@ -40,7 +40,8 @@ class RonnyBrowserApp : Application() {
             vaultStorage = vaultStorage,
             settingsRepository = settingsRepository,
             videoMarkerDao = database.videoMarkerDao(),
-            tagDao = database.tagDao()
+            tagDao = database.tagDao(),
+            ledgerDao = database.downloadSourceLedgerDao()
         )
     }
 }
