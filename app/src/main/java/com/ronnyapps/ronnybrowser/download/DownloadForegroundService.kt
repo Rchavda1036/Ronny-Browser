@@ -89,10 +89,11 @@ class DownloadForegroundService : Service() {
             observerJob = serviceScope.launch {
                 combine(
                     app.downloadEngine.allDownloads,
+                    app.downloadEngine.activeThreadsById,
                     app.settingsRepository.settingsFlow
-                ) { downloads, settings ->
-                    downloads to settings.discreetNotifications
-                }.collect { (downloads, discreet) ->
+                ) { downloads, threadsById, settings ->
+                    Triple(downloads, threadsById, settings.discreetNotifications)
+                }.collect { (downloads, threadsById, discreet) ->
                     val active = downloads.filter {
                         it.downloadStatus == DownloadStatus.DOWNLOADING ||
                             it.downloadStatus == DownloadStatus.MERGING ||
@@ -108,6 +109,7 @@ class DownloadForegroundService : Service() {
                         (active.map { it.progress }.average() * 100.0).toInt().coerceIn(0, 100)
                     } else 0
                     val totalSpeed = active.sumOf { it.speedBytesPerSec }
+                    val totalThreads = active.sumOf { threadsById[it.id] ?: 0 }
 
                     val title = if (discreet) {
                         "Background sync"
@@ -120,12 +122,13 @@ class DownloadForegroundService : Service() {
                         "$avgProgress% complete"
                     } else {
                         val speedLabel = if (totalSpeed > 0) " • ${FormatUtils.formatSpeed(totalSpeed)}" else ""
+                        val threadLabel = if (totalThreads > 1) " • $totalThreads threads" else ""
                         val phase = if (primary?.downloadStatus == DownloadStatus.MERGING) {
                             "Assembling into Vault"
                         } else {
                             "$avgProgress%"
                         }
-                        "$phase$speedLabel"
+                        "$phase$speedLabel$threadLabel"
                     }
 
                     notificationManager.notify(

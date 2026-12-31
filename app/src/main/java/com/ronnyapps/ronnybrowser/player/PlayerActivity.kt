@@ -146,6 +146,7 @@ import com.ronnyapps.ronnybrowser.media.DetectedMedia
 import com.ronnyapps.ronnybrowser.media.MediaHttpClient
 import com.ronnyapps.ronnybrowser.media.MediaKind
 import com.ronnyapps.ronnybrowser.media.MediaSniffer
+import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
 import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
@@ -181,7 +182,7 @@ class PlayerActivity : ComponentActivity() {
     private var mediaSession: MediaSession? = null
     private var videoAspectRatio: Float = 16f / 9f
     private var isInPip by mutableStateOf(false)
-    private var showPrivacyCurtain by mutableStateOf(false)
+    private var isRecentsPrivacyActive by mutableStateOf(false)
     private var backgroundAudioEnabled = true
     private var hideRecentsSetting = true
 
@@ -229,7 +230,6 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applyRecentsPrivacyFlags(true)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
@@ -294,10 +294,6 @@ class PlayerActivity : ComponentActivity() {
             hideRecentsSetting = settings.hideRecentsContent
             val accentColor = Color(settings.accentPreset.darkPrimaryHex)
             val haptics = rememberRonnyHaptics(enabled = settings.tactileHapticsEnabled)
-
-            SideEffect {
-                applyRecentsPrivacyFlags(settings.hideRecentsContent)
-            }
 
             val matchingDl = remember(allDownloads, sourceUrl) {
                 if (isLocalFile || isDownloadBlocked) null
@@ -379,28 +375,21 @@ class PlayerActivity : ComponentActivity() {
                         }
                     )
 
-                    // Shown ONLY during true ON_STOP (never on ON_PAUSE or notification shade!)
-                    if (showPrivacyCurtain && settings.hideRecentsContent && !isInPip) {
+                    // Ronny Logo Recents cover shown ONLY on user leave / true ON_STOP
+                    // (never on ON_PAUSE, notification shade, or PiP)
+                    if (isRecentsPrivacyActive && settings.hideRecentsContent && !isInPip) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .zIndex(1000f)
-                                .background(Color.Black)
-                        )
+                                .background(Color(settings.themeId.backgroundHex)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            RonnyBrandBadge(size = 132.dp)
+                        }
                     }
                 }
             }
-        }
-    }
-
-    private fun applyRecentsPrivacyFlags(hideInRecents: Boolean) {
-        if (hideInRecents) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            setRecentsScreenshotEnabled(!hideInRecents)
         }
     }
 
@@ -455,7 +444,7 @@ class PlayerActivity : ComponentActivity() {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(rational)
                 .build()
-            showPrivacyCurtain = false
+            isRecentsPrivacyActive = false
             runCatching { enterPictureInPictureMode(params) }
         }
     }
@@ -467,15 +456,27 @@ class PlayerActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPip = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
-            showPrivacyCurtain = false
+            isRecentsPrivacyActive = false
         } else {
             hideSystemBars()
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!isInPip && hideRecentsSetting) {
+            isRecentsPrivacyActive = true
+        }
+    }
+
     override fun onStart() {
         super.onStart()
-        showPrivacyCurtain = false
+        isRecentsPrivacyActive = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isRecentsPrivacyActive = false
     }
 
     override fun onStop() {
@@ -484,7 +485,7 @@ class PlayerActivity : ComponentActivity() {
             playerRef?.pause()
         }
         if (!isInPip && hideRecentsSetting) {
-            showPrivacyCurtain = true
+            isRecentsPrivacyActive = true
         }
     }
 

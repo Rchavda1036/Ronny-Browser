@@ -4,9 +4,12 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
+import com.ronnyapps.ronnybrowser.data.local.DownloadChunkDao
+import com.ronnyapps.ronnybrowser.data.local.DownloadChunkEntity
 import com.ronnyapps.ronnybrowser.data.local.DownloadDao
 import com.ronnyapps.ronnybrowser.data.local.DownloadEntity
 import com.ronnyapps.ronnybrowser.data.local.DownloadStatus
+import com.ronnyapps.ronnybrowser.data.local.VideoMarkerDao
 import com.ronnyapps.ronnybrowser.data.repository.SettingsRepository
 import com.ronnyapps.ronnybrowser.media.DetectedMedia
 import com.ronnyapps.ronnybrowser.media.HlsParser
@@ -19,25 +22,31 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.math.BigInteger
+import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,10 +65,22 @@ data class AggregateDownloadProgress(
 class DownloadEngine(
     private val context: Context,
     private val downloadDao: DownloadDao,
+    private val downloadChunkDao: DownloadChunkDao? = null,
     val vaultStorage: VaultStorage,
     private val settingsRepository: SettingsRepository,
-    private val videoMarkerDao: com.ronnyapps.ronnybrowser.data.local.VideoMarkerDao? = null
+    private val videoMarkerDao: VideoMarkerDao? = null
 ) {
+    companion object {
+        private const val IO_BUFFER_SIZE = 64 * 1024 // 64 KB high-throughput buffer
+        private const val MULTI_THREAD_MIN_BYTES = 1L * 1024L * 1024L // > 1 MB
+        private const val MIN_INITIAL_CHUNK_BYTES = 256L * 1024L // 256 KB
+        private const val MIN_WORK_STEAL_REMAINING = 512L * 1024L // split when >= 512 KB left
+        private const val MAX_CHUNK_RETRIES = 4
+        private const val HLS_MEMORY_WINDOW = 16
+        private const val HLS_MEMORY_MAX_BYTES = 16L * 1024L * 1024L
+        private const val PROGRESS_EMIT_INTERVAL_MS = 350L
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
@@ -69,8 +90,14 @@ class DownloadEngine(
     @Volatile
     private var maxConcurrent = 3
 
+    @Volatile
+    private var configuredThreadCount = 8
+
     private val _aggregateProgress = MutableStateFlow(AggregateDownloadProgress())
     val aggregateProgress: StateFlow<AggregateDownloadProgress> = _aggregateProgress.asStateFlow()
+
+    private val _activeThreadsById = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val activeThreadsById: StateFlow<Map<String, Int>> = _activeThreadsById.asStateFlow()
 
     val allDownloads: StateFlow<List<DownloadEntity>> = downloadDao.observeAll()
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -96,6 +123,7 @@ class DownloadEngine(
         scope.launch {
             settingsRepository.settingsFlow.collect { s ->
                 maxConcurrent = s.maxConcurrentDownloads.coerceIn(1, 5)
+                configuredThreadCount = s.downloadThreadCount.coerceIn(4, 8)
             }
         }
         scope.launch {
@@ -132,6 +160,16 @@ class DownloadEngine(
                         totalSpeedBytesPerSec = spd
                     )
                 }
+            }
+        }
+    }
+
+    private fun setActiveThreads(id: String, count: Int) {
+        _activeThreadsById.update { current ->
+            if (count <= 0) {
+                if (current.containsKey(id)) current - id else current
+            } else {
+                if (current[id] == count) current else current + (id to count)
             }
         }
     }
@@ -185,6 +223,7 @@ class DownloadEngine(
     fun pause(id: String) {
         pauseFlags[id]?.set(true)
         activeJobs[id]?.cancel()
+        setActiveThreads(id, 0)
         scope.launch {
             val current = downloadDao.getById(id) ?: return@launch
             downloadDao.updateProgress(
@@ -226,12 +265,14 @@ class DownloadEngine(
     fun cancel(id: String) {
         cancelFlags[id]?.set(true)
         activeJobs[id]?.cancel()
+        setActiveThreads(id, 0)
         scope.launch {
             val current = downloadDao.getById(id)
             if (current != null) {
                 vaultStorage.deleteFileAndThumb(current.localPath, current.thumbnailPath)
             }
             vaultStorage.cleanupTemp(id)
+            downloadChunkDao?.deleteForDownload(id)
             downloadDao.deleteById(id)
             pauseFlags.remove(id)
             cancelFlags.remove(id)
@@ -248,7 +289,9 @@ class DownloadEngine(
                     vaultStorage.deleteFileAndThumb(item.localPath, item.thumbnailPath)
                 }
                 vaultStorage.cleanupTemp(id)
+                setActiveThreads(id, 0)
             }
+            downloadChunkDao?.deleteForDownloads(ids)
             downloadDao.deleteByIds(ids)
             videoMarkerDao?.deleteForVideos(ids)
         }
@@ -299,6 +342,7 @@ class DownloadEngine(
             } catch (_: CancellationException) {
                 if (cancelFlag.get()) {
                     vaultStorage.cleanupTemp(entity.id)
+                    downloadChunkDao?.deleteForDownload(entity.id)
                 } else {
                     val cur = downloadDao.getById(entity.id)
                     if (cur != null && cur.downloadStatus != DownloadStatus.COMPLETED) {
@@ -326,6 +370,7 @@ class DownloadEngine(
                     )
                 }
             } finally {
+                setActiveThreads(entity.id, 0)
                 activeJobs.remove(entity.id)
                 pauseFlags.remove(entity.id)
                 cancelFlags.remove(entity.id)
@@ -335,6 +380,88 @@ class DownloadEngine(
         activeJobs[entity.id] = job
     }
 
+    // -------------------------------------------------------------------------
+    // Direct HTTP: 8-Thread Zero-Copy FileChannel + Dynamic Work-Stealing
+    // -------------------------------------------------------------------------
+
+    private data class ProbeResult(val totalBytes: Long, val supportsRanges: Boolean)
+
+    private fun probeRemoteFile(url: String, headers: Map<String, String>, fallbackTotal: Long): ProbeResult {
+        var totalBytes = fallbackTotal
+        var supportsRanges = false
+
+        val rangeReq = Request.Builder()
+            .url(url)
+            .header("Range", "bytes=0-0")
+            .apply { MediaHttpClient.applyHeaders(this, headers) }
+            .build()
+
+        var tryHead = false
+        try {
+            MediaHttpClient.downloadClient.newCall(rangeReq).execute().use { resp ->
+                when {
+                    resp.code == 206 -> {
+                        supportsRanges = true
+                        val cr = resp.header("Content-Range") // bytes 0-0/12345
+                        val parsedTotal = cr?.substringAfter('/')?.trim()?.toLongOrNull()
+                        if (parsedTotal != null && parsedTotal > 0L) {
+                            totalBytes = parsedTotal
+                        }
+                    }
+                    resp.code == 200 -> {
+                        val cl = resp.header("Content-Length")?.toLongOrNull() ?: 0L
+                        if (cl > 0L) totalBytes = cl
+                        supportsRanges = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
+                    }
+                    resp.code == 405 || resp.code == 416 || resp.code == 501 -> {
+                        tryHead = true
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            tryHead = true
+        }
+
+        if (tryHead) {
+            try {
+                val headReq = Request.Builder()
+                    .url(url)
+                    .head()
+                    .apply { MediaHttpClient.applyHeaders(this, headers) }
+                    .build()
+                MediaHttpClient.downloadClient.newCall(headReq).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val cl = resp.header("Content-Length")?.toLongOrNull() ?: 0L
+                        if (cl > 0L) totalBytes = cl
+                        supportsRanges = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall back to single stream
+            }
+        }
+
+        return ProbeResult(totalBytes = totalBytes, supportsRanges = supportsRanges)
+    }
+
+    private class MutableChunk(
+        val chunkIndex: Int,
+        val startByte: Long,
+        var reservedByte: Long,
+        var committedByte: Long,
+        var endByte: Long,
+        var assigned: Boolean = false,
+        var completed: Boolean = false
+    ) {
+        fun toEntity(downloadId: String): DownloadChunkEntity = DownloadChunkEntity(
+            downloadId = downloadId,
+            chunkIndex = chunkIndex,
+            startByte = startByte,
+            currentByte = committedByte,
+            endByte = endByte
+        )
+    }
+
     private suspend fun runDirectDownload(
         entity: DownloadEntity,
         pauseFlag: AtomicBoolean,
@@ -342,247 +469,566 @@ class DownloadEngine(
     ) = withContext(Dispatchers.IO) {
         val headers = DetectedMedia.headersFromJson(entity.headersJson)
         val workDir = vaultStorage.tempWorkDir(entity.id)
-        val metaFile = File(workDir, "meta.json")
 
-        // Probe server for total size & byte-range support
-        var totalBytes = entity.totalBytes
-        var supportsRanges = false
-        val probeReq = Request.Builder()
-            .url(entity.sourceUrl)
-            .header("Range", "bytes=0-0")
-            .apply { MediaHttpClient.applyHeaders(this, headers) }
-            .build()
+        val probe = probeRemoteFile(entity.sourceUrl, headers, entity.totalBytes)
+        val totalBytes = probe.totalBytes
+        val supportsRanges = probe.supportsRanges
 
-        try {
-            MediaHttpClient.client.newCall(probeReq).execute().use { resp ->
-                if (resp.code == 206) {
-                    supportsRanges = true
-                    val cr = resp.header("Content-Range") // bytes 0-0/12345
-                    val parsedTotal = cr?.substringAfter('/')?.toLongOrNull()
-                    if (parsedTotal != null && parsedTotal > 0L) {
-                        totalBytes = parsedTotal
-                    }
-                } else if (resp.isSuccessful) {
-                    val cl = resp.header("Content-Length")?.toLongOrNull() ?: 0L
-                    if (cl > 0L) totalBytes = cl
-                    supportsRanges = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
-                }
+        val existingTarget = entity.localPath
+            .takeIf { it.isNotBlank() }
+            ?.let { File(it) }
+            ?.takeIf { it.parentFile?.absolutePath == vaultStorage.vaultDir.absolutePath }
+        val targetFile = existingTarget ?: vaultStorage.createTargetFile(entity.id, entity.title, entity.extension)
+
+        downloadDao.updateTargetMeta(entity.id, targetFile.absolutePath, totalBytes)
+
+        val requestedThreads = configuredThreadCount.coerceIn(4, 8)
+        val useMultiThread = supportsRanges && totalBytes > MULTI_THREAD_MIN_BYTES
+        var singleSupportsRanges = supportsRanges
+
+        if (useMultiThread) {
+            val completedZeroCopy = runMultiThreadDirectDownload(
+                entity = entity,
+                targetFile = targetFile,
+                headers = headers,
+                totalBytes = totalBytes,
+                requestedThreads = requestedThreads,
+                pauseFlag = pauseFlag,
+                cancelFlag = cancelFlag
+            )
+            if (completedZeroCopy) {
+                downloadChunkDao?.deleteForDownload(entity.id)
+                finalizeDownload(entity, targetFile)
+                return@withContext
             }
-        } catch (_: Exception) {
-            // Fall through to normal GET
+            // Server rejected Range with 200 OK mid-flight -> gracefully fall back to single stream
+            downloadChunkDao?.deleteForDownload(entity.id)
+            singleSupportsRanges = false
         }
 
-        val targetFile = vaultStorage.createTargetFile(entity.id, entity.title, entity.extension)
-        val useMultiThread = supportsRanges && totalBytes >= 2L * 1024L * 1024L
-        val threadCount = 4
+        // Single high-buffer (64 KB) stream fallback with resume support
+        runSingleStreamDownload(
+            entity = entity,
+            workDir = workDir,
+            targetFile = targetFile,
+            headers = headers,
+            initialTotalBytes = totalBytes,
+            supportsRanges = singleSupportsRanges,
+            pauseFlag = pauseFlag,
+            cancelFlag = cancelFlag
+        )
+        finalizeDownload(entity, targetFile)
+    }
+
+    /**
+     * Returns true if download completed via multi-threaded zero-copy FileChannel,
+     * or false if the server ignored Range requests (HTTP 200) and caller should fall back.
+     */
+    private suspend fun runMultiThreadDirectDownload(
+        entity: DownloadEntity,
+        targetFile: File,
+        headers: Map<String, String>,
+        totalBytes: Long,
+        requestedThreads: Int,
+        pauseFlag: AtomicBoolean,
+        cancelFlag: AtomicBoolean
+    ): Boolean {
+        val initialWorkers = minOf(
+            requestedThreads,
+            maxOf(1, (totalBytes / MIN_INITIAL_CHUNK_BYTES).toInt())
+        )
+        val lock = Any()
+        val chunks = mutableListOf<MutableChunk>()
+        var nextChunkIndex = 0
+
+        // Attempt lossless resume from persisted Room chunks
+        val savedChunks = downloadChunkDao?.getForDownload(entity.id).orEmpty()
+        val validResume = savedChunks.isNotEmpty() &&
+            targetFile.exists() &&
+            targetFile.length() == totalBytes &&
+            entity.totalBytes == totalBytes &&
+            isValidContiguousChunks(savedChunks, totalBytes)
+
+        if (validResume) {
+            savedChunks.sortedBy { it.startByte }.forEach { c ->
+                val done = c.currentByte > c.endByte
+                chunks.add(
+                    MutableChunk(
+                        chunkIndex = c.chunkIndex,
+                        startByte = c.startByte,
+                        reservedByte = c.currentByte,
+                        committedByte = c.currentByte,
+                        endByte = c.endByte,
+                        assigned = false,
+                        completed = done
+                    )
+                )
+            }
+            nextChunkIndex = (chunks.maxOfOrNull { it.chunkIndex } ?: -1) + 1
+        } else {
+            downloadChunkDao?.deleteForDownload(entity.id)
+            // Pre-allocate exact final file inside Private Vault (zero post-download merge!)
+            RandomAccessFile(targetFile, "rw").use { raf ->
+                if (raf.length() != totalBytes) {
+                    raf.setLength(totalBytes)
+                }
+            }
+            val baseSize = totalBytes / initialWorkers
+            var cursor = 0L
+            for (i in 0 until initialWorkers) {
+                val end = if (i == initialWorkers - 1) totalBytes - 1L else (cursor + baseSize - 1L)
+                chunks.add(
+                    MutableChunk(
+                        chunkIndex = nextChunkIndex++,
+                        startByte = cursor,
+                        reservedByte = cursor,
+                        committedByte = cursor,
+                        endByte = end
+                    )
+                )
+                cursor = end + 1L
+            }
+            downloadChunkDao?.upsertAll(chunks.map { it.toEntity(entity.id) })
+        }
+
+        val initialDownloaded = synchronized(lock) {
+            chunks.sumOf { (it.committedByte - it.startByte).coerceAtLeast(0L) }
+        }
+        val totalDownloaded = AtomicLong(initialDownloaded)
+        val lastEmitTime = AtomicLong(System.currentTimeMillis())
+        val lastEmitBytes = AtomicLong(initialDownloaded)
+        val emaSpeed = AtomicLong(0L)
+        val fallbackToSingle = AtomicBoolean(false)
+        val maxConcurrencyLimit = AtomicInteger(initialWorkers)
+        val activeWorkerCount = AtomicInteger(0)
+
+        fun snapshotEntities(): List<DownloadChunkEntity> = synchronized(lock) {
+            chunks.map { it.toEntity(entity.id) }
+        }
+
+        suspend fun persistAndEmit(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            val prevTime = lastEmitTime.get()
+            val elapsed = now - prevTime
+            if (!force && elapsed < PROGRESS_EMIT_INTERVAL_MS) return
+            if (!force && !lastEmitTime.compareAndSet(prevTime, now)) return
+            if (force) lastEmitTime.set(now)
+
+            val curBytes = totalDownloaded.get().coerceIn(0L, totalBytes)
+            val prevBytes = lastEmitBytes.getAndSet(curBytes)
+            val deltaBytes = (curBytes - prevBytes).coerceAtLeast(0L)
+            if (elapsed > 0L) {
+                val instSpeed = (deltaBytes * 1000L) / elapsed
+                val prevSpd = emaSpeed.get()
+                val smoothed = if (prevSpd == 0L) instSpeed else ((prevSpd * 3L + instSpeed) / 4L)
+                emaSpeed.set(smoothed)
+            }
+            val progress = (curBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.99f)
+            downloadChunkDao?.upsertAll(snapshotEntities())
+            downloadDao.updateProgress(
+                id = entity.id,
+                status = DownloadStatus.DOWNLOADING.name,
+                progress = progress,
+                downloadedBytes = curBytes,
+                totalBytes = totalBytes,
+                speed = emaSpeed.get()
+            )
+        }
+
+        fun claimNextOrSteal(): Pair<MutableChunk, List<DownloadChunkEntity>?>? = synchronized(lock) {
+            val pending = chunks.firstOrNull { !it.assigned && !it.completed && it.reservedByte <= it.endByte }
+            if (pending != null) {
+                pending.assigned = true
+                return pending to null
+            }
+
+            // Dynamic IDM-style work-stealing: split largest remaining active chunk in half
+            val victim = chunks
+                .filter { !it.completed && it.reservedByte <= it.endByte }
+                .maxByOrNull { it.endByte - it.reservedByte + 1L }
+                ?: return null
+
+            val remaining = victim.endByte - victim.reservedByte + 1L
+            if (remaining < MIN_WORK_STEAL_REMAINING) return null
+
+            val splitOffset = victim.reservedByte + (remaining / 2L)
+            val oldEnd = victim.endByte
+            victim.endByte = splitOffset - 1L
+
+            val stolen = MutableChunk(
+                chunkIndex = nextChunkIndex++,
+                startByte = splitOffset,
+                reservedByte = splitOffset,
+                committedByte = splitOffset,
+                endByte = oldEnd,
+                assigned = true,
+                completed = false
+            )
+            chunks.add(stolen)
+            return stolen to listOf(victim.toEntity(entity.id), stolen.toEntity(entity.id))
+        }
 
         downloadDao.updateProgress(
             id = entity.id,
             status = DownloadStatus.DOWNLOADING.name,
-            progress = 0f,
-            downloadedBytes = 0L,
+            progress = (initialDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.99f),
+            downloadedBytes = initialDownloaded,
             totalBytes = totalBytes,
             speed = 0L
         )
+        setActiveThreads(entity.id, initialWorkers)
 
-        if (useMultiThread) {
-            val chunkSize = (totalBytes + threadCount - 1) / threadCount
-            val chunkProgress = LongArray(threadCount)
-            if (metaFile.exists()) {
-                runCatching {
-                    val obj = JSONObject(metaFile.readText())
-                    if (obj.optLong("totalBytes") == totalBytes) {
-                        val arr = obj.optJSONArray("chunks")
-                        if (arr != null && arr.length() == threadCount) {
-                            for (i in 0 until threadCount) chunkProgress[i] = arr.optLong(i, 0L)
-                        }
-                    }
-                }
-            }
+        var firstError: Exception? = null
+        val fatalErrorFlag = AtomicBoolean(false)
 
-            val totalDownloaded = AtomicLong(chunkProgress.sum())
-            val lastEmitTime = AtomicLong(System.currentTimeMillis())
-            val lastEmitBytes = AtomicLong(totalDownloaded.get())
-            val emaSpeed = AtomicLong(0L)
-
-            suspend fun persistAndEmit(force: Boolean = false) {
-                val now = System.currentTimeMillis()
-                val elapsed = now - lastEmitTime.get()
-                if (!force && elapsed < 350L) return
-                val curBytes = totalDownloaded.get()
-                val deltaBytes = (curBytes - lastEmitBytes.get()).coerceAtLeast(0L)
-                if (elapsed > 0L) {
-                    val instSpeed = (deltaBytes * 1000L) / elapsed
-                    val prev = emaSpeed.get()
-                    val smoothed = if (prev == 0L) instSpeed else ((prev * 3 + instSpeed) / 4)
-                    emaSpeed.set(smoothed)
-                }
-                lastEmitTime.set(now)
-                lastEmitBytes.set(curBytes)
-                val progress = if (totalBytes > 0L) (curBytes.toFloat() / totalBytes).coerceIn(0f, 0.99f) else 0f
-
-                runCatching {
-                    val obj = JSONObject()
-                    obj.put("totalBytes", totalBytes)
-                    val arr = org.json.JSONArray()
-                    chunkProgress.forEach { arr.put(it) }
-                    obj.put("chunks", arr)
-                    metaFile.writeText(obj.toString())
-                }
-
-                downloadDao.updateProgress(
-                    id = entity.id,
-                    status = DownloadStatus.DOWNLOADING.name,
-                    progress = progress,
-                    downloadedBytes = curBytes,
-                    totalBytes = totalBytes,
-                    speed = emaSpeed.get()
-                )
-            }
-
+        RandomAccessFile(targetFile, "rw").use { raf ->
+            val channel = raf.channel
             coroutineScope {
-                val jobs = (0 until threadCount).map { idx ->
+                val workerJobs = (0 until initialWorkers).map {
                     async(Dispatchers.IO) {
-                        val start = idx * chunkSize
-                        val end = minOf((idx + 1) * chunkSize - 1, totalBytes - 1)
-                        if (start > end) return@async
-                        val partFile = File(workDir, "part_$idx.bin")
-                        var downloadedInPart = if (partFile.exists()) partFile.length() else 0L
-                        val expectedLen = end - start + 1
-                        if (downloadedInPart >= expectedLen) {
-                            chunkProgress[idx] = expectedLen
-                            return@async
-                        }
-                        chunkProgress[idx] = downloadedInPart
-                        val rangeStart = start + downloadedInPart
-                        val req = Request.Builder()
-                            .url(entity.sourceUrl)
-                            .header("Range", "bytes=$rangeStart-$end")
-                            .apply { MediaHttpClient.applyHeaders(this, headers) }
-                            .build()
+                        var countedActive = false
+                        try {
+                            while (!pauseFlag.get() && !cancelFlag.get() && !fallbackToSingle.get() && !fatalErrorFlag.get()) {
+                                if (countedActive && activeWorkerCount.get() > maxConcurrencyLimit.get()) {
+                                    break
+                                }
+                                if (!countedActive) {
+                                    val nowActive = activeWorkerCount.incrementAndGet()
+                                    if (nowActive > maxConcurrencyLimit.get()) {
+                                        activeWorkerCount.decrementAndGet()
+                                        break
+                                    }
+                                    countedActive = true
+                                    setActiveThreads(entity.id, nowActive)
+                                }
 
-                        MediaHttpClient.client.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful && resp.code != 206) {
-                                error("Server returned HTTP ${resp.code}")
-                            }
-                            val body = resp.body ?: error("Empty response body")
-                            RandomAccessFile(partFile, "rw").use { raf ->
-                                raf.seek(downloadedInPart)
-                                val buffer = ByteArray(32 * 1024)
-                                body.byteStream().use { input ->
-                                    while (!pauseFlag.get() && !cancelFlag.get()) {
-                                        val read = input.read(buffer)
-                                        if (read == -1) break
-                                        raf.write(buffer, 0, read)
-                                        downloadedInPart += read
-                                        chunkProgress[idx] = downloadedInPart
-                                        totalDownloaded.addAndGet(read.toLong())
-                                        persistAndEmit(false)
+                                val claimed = claimNextOrSteal() ?: break
+                                val chunk = claimed.first
+                                val dirtySplitEntities = claimed.second
+                                if (dirtySplitEntities != null) {
+                                    downloadChunkDao?.upsertAll(dirtySplitEntities)
+                                }
+
+                                try {
+                                    downloadChunkWithRetry(
+                                        entityId = entity.id,
+                                        url = entity.sourceUrl,
+                                        headers = headers,
+                                        chunk = chunk,
+                                        lock = lock,
+                                        channel = channel,
+                                        totalDownloaded = totalDownloaded,
+                                        maxConcurrencyLimit = maxConcurrencyLimit,
+                                        pauseFlag = pauseFlag,
+                                        cancelFlag = cancelFlag,
+                                        fallbackToSingle = fallbackToSingle,
+                                        fatalErrorFlag = fatalErrorFlag,
+                                        onProgressTick = { persistAndEmit(false) }
+                                    )
+                                } finally {
+                                    synchronized(lock) {
+                                        chunk.assigned = false
+                                        if (chunk.committedByte > chunk.endByte) {
+                                            chunk.completed = true
+                                        }
                                     }
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (!pauseFlag.get() && !cancelFlag.get() && !fallbackToSingle.get()) {
+                                if (fatalErrorFlag.compareAndSet(false, true)) {
+                                    firstError = e
+                                }
+                            }
+                        } finally {
+                            if (countedActive) {
+                                val remaining = activeWorkerCount.decrementAndGet().coerceAtLeast(0)
+                                setActiveThreads(entity.id, remaining)
+                            }
                         }
                     }
                 }
-                jobs.awaitAll()
+                workerJobs.awaitAll()
             }
+        }
 
-            if (pauseFlag.get() || cancelFlag.get()) {
+        if (fallbackToSingle.get()) {
+            return false
+        }
+
+        if (pauseFlag.get() || cancelFlag.get()) {
+            if (!cancelFlag.get()) {
                 persistAndEmit(true)
-                throw CancellationException("Paused or canceled")
+            }
+            throw CancellationException("Paused or canceled")
+        }
+
+        firstError?.let {
+            persistAndEmit(true)
+            throw it
+        }
+
+        val allDone = synchronized(lock) {
+            chunks.all { it.committedByte > it.endByte }
+        }
+        if (!allDone) {
+            persistAndEmit(true)
+            throw IllegalStateException("Incomplete multi-thread download; tap retry to resume.")
+        }
+
+        return true
+    }
+
+    private suspend fun downloadChunkWithRetry(
+        entityId: String,
+        url: String,
+        headers: Map<String, String>,
+        chunk: MutableChunk,
+        lock: Any,
+        channel: java.nio.channels.FileChannel,
+        totalDownloaded: AtomicLong,
+        maxConcurrencyLimit: AtomicInteger,
+        pauseFlag: AtomicBoolean,
+        cancelFlag: AtomicBoolean,
+        fallbackToSingle: AtomicBoolean,
+        fatalErrorFlag: AtomicBoolean,
+        onProgressTick: suspend () -> Unit
+    ) {
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        var attempt = 0
+        var lastError: Exception? = null
+
+        while (attempt <= MAX_CHUNK_RETRIES &&
+            !pauseFlag.get() &&
+            !cancelFlag.get() &&
+            !fallbackToSingle.get() &&
+            !fatalErrorFlag.get()
+        ) {
+            val reqStart: Long
+            val reqEnd: Long
+            synchronized(lock) {
+                chunk.reservedByte = chunk.committedByte
+                reqStart = chunk.committedByte
+                reqEnd = chunk.endByte
+                if (reqStart > reqEnd) {
+                    chunk.completed = true
+                    return
+                }
             }
 
-            // Merge parts into Vault file
-            downloadDao.updateProgress(
-                id = entity.id,
-                status = DownloadStatus.MERGING.name,
-                progress = 0.99f,
-                downloadedBytes = totalDownloaded.get(),
-                totalBytes = totalBytes,
-                speed = 0L
-            )
-            FileOutputStream(targetFile).use { out ->
-                val buf = ByteArray(64 * 1024)
-                for (idx in 0 until threadCount) {
-                    val part = File(workDir, "part_$idx.bin")
-                    if (part.exists()) {
-                        FileInputStream(part).use { inp ->
-                            while (true) {
-                                val r = inp.read(buf)
-                                if (r == -1) break
-                                out.write(buf, 0, r)
+            val req = Request.Builder()
+                .url(url)
+                .header("Range", "bytes=$reqStart-$reqEnd")
+                .apply { MediaHttpClient.applyHeaders(this, headers) }
+                .build()
+
+            val call = MediaHttpClient.downloadClient.newCall(req)
+            try {
+                call.execute().use { resp ->
+                    when {
+                        resp.code == 200 -> {
+                            // Server ignored Range header — switch cleanly to single high-buffer stream
+                            fallbackToSingle.set(true)
+                            return
+                        }
+                        resp.code == 429 || resp.code == 503 -> {
+                            val currentLimit = maxConcurrencyLimit.get()
+                            if (currentLimit > 1) {
+                                val nextLimit = maxOf(1, currentLimit / 2)
+                                maxConcurrencyLimit.compareAndSet(currentLimit, nextLimit)
+                                setActiveThreads(entityId, nextLimit)
                             }
+                            throw RetryableHttpException("Rate-limited (HTTP ${resp.code})")
+                        }
+                        resp.code != 206 && !resp.isSuccessful -> {
+                            error("Server returned HTTP ${resp.code}")
+                        }
+                    }
+
+                    val body = resp.body ?: error("Empty response body")
+                    BufferedInputStream(body.byteStream(), IO_BUFFER_SIZE).use { input ->
+                        var brokeEarlyForSteal = false
+                        readLoop@ while (!pauseFlag.get() &&
+                            !cancelFlag.get() &&
+                            !fallbackToSingle.get() &&
+                            !fatalErrorFlag.get()
+                        ) {
+                            val read = input.read(buffer)
+                            if (read == -1) break@readLoop
+
+                            val writePos: Long
+                            val allowedToWrite: Int
+                            synchronized(lock) {
+                                val remaining = chunk.endByte - chunk.reservedByte + 1L
+                                if (remaining <= 0L) {
+                                    brokeEarlyForSteal = true
+                                    break@readLoop
+                                }
+                                allowedToWrite = minOf(read.toLong(), remaining).toInt()
+                                writePos = chunk.reservedByte
+                                chunk.reservedByte += allowedToWrite
+                            }
+
+                            var writeOk = false
+                            try {
+                                val byteBuf = ByteBuffer.wrap(buffer, 0, allowedToWrite)
+                                var pos = writePos
+                                while (byteBuf.hasRemaining()) {
+                                    pos += channel.write(byteBuf, pos)
+                                }
+                                writeOk = true
+                            } finally {
+                                synchronized(lock) {
+                                    if (writeOk) {
+                                        chunk.committedByte += allowedToWrite
+                                    } else {
+                                        chunk.reservedByte = chunk.committedByte
+                                    }
+                                }
+                            }
+
+                            totalDownloaded.addAndGet(allowedToWrite.toLong())
+                            onProgressTick()
+
+                            if (allowedToWrite < read) {
+                                brokeEarlyForSteal = true
+                                break@readLoop
+                            }
+                        }
+                        if (brokeEarlyForSteal) {
+                            call.cancel()
                         }
                     }
                 }
-            }
-        } else {
-            // Single-stream fallback with resume support
-            val singlePart = File(workDir, "single.part")
-            var downloaded = if (singlePart.exists() && supportsRanges) singlePart.length() else 0L
-            val reqBuilder = Request.Builder().url(entity.sourceUrl)
-            MediaHttpClient.applyHeaders(reqBuilder, headers)
-            if (downloaded > 0L && supportsRanges) {
-                reqBuilder.header("Range", "bytes=$downloaded-")
-            }
-            val lastEmit = AtomicLong(System.currentTimeMillis())
-            val lastBytes = AtomicLong(downloaded)
-            var emaSpeed = 0L
 
-            MediaHttpClient.client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) {
-                    error("Server returned HTTP ${resp.code}")
+                // Completed this chunk cleanly (or paused/canceled)
+                val done = synchronized(lock) { chunk.committedByte > chunk.endByte }
+                if (done || pauseFlag.get() || cancelFlag.get() || fallbackToSingle.get()) {
+                    return
                 }
-                if (resp.code == 200 && downloaded > 0L) {
-                    downloaded = 0L
-                    singlePart.delete()
-                }
-                if (totalBytes <= 0L) {
-                    totalBytes = (resp.header("Content-Length")?.toLongOrNull() ?: 0L) + downloaded
-                }
-                val body = resp.body ?: error("Empty response body")
-                FileOutputStream(singlePart, downloaded > 0L).use { out ->
-                    val buf = ByteArray(32 * 1024)
-                    body.byteStream().use { input ->
-                        while (!pauseFlag.get() && !cancelFlag.get()) {
-                            val read = input.read(buf)
-                            if (read == -1) break
-                            out.write(buf, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            val elapsed = now - lastEmit.get()
-                            if (elapsed >= 350L) {
-                                val inst = ((downloaded - lastBytes.get()) * 1000L) / elapsed
-                                emaSpeed = if (emaSpeed == 0L) inst else (emaSpeed * 3 + inst) / 4
-                                lastEmit.set(now)
-                                lastBytes.set(downloaded)
-                                val p = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 0.99f) else 0f
-                                downloadDao.updateProgress(
-                                    id = entity.id,
-                                    status = DownloadStatus.DOWNLOADING.name,
-                                    progress = p,
-                                    downloadedBytes = downloaded,
-                                    totalBytes = totalBytes,
-                                    speed = emaSpeed
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            if (pauseFlag.get() || cancelFlag.get()) {
-                throw CancellationException("Paused or canceled")
-            }
-            singlePart.renameTo(targetFile).also { moved ->
-                if (!moved) {
-                    singlePart.copyTo(targetFile, overwrite = true)
-                    singlePart.delete()
+                // Premature EOF before endByte — retry from exact committedByte
+                lastError = IllegalStateException("Stream ended early at ${chunk.committedByte}/${chunk.endByte}")
+                attempt++
+                delay(400L * attempt)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                synchronized(lock) { chunk.reservedByte = chunk.committedByte }
+                lastError = e
+                attempt++
+                if (attempt <= MAX_CHUNK_RETRIES && !pauseFlag.get() && !cancelFlag.get()) {
+                    val backoffMs = if (e is RetryableHttpException) 700L * (1L shl (attempt - 1)) else 400L * attempt
+                    delay(backoffMs.coerceAtMost(5_000L))
                 }
             }
         }
 
-        finalizeDownload(entity, targetFile)
+        if (!pauseFlag.get() && !cancelFlag.get() && !fallbackToSingle.get() && !fatalErrorFlag.get()) {
+            throw lastError ?: IllegalStateException("Chunk ${chunk.chunkIndex} failed after retries")
+        }
     }
+
+    private class RetryableHttpException(message: String) : Exception(message)
+
+    private fun isValidContiguousChunks(saved: List<DownloadChunkEntity>, totalBytes: Long): Boolean {
+        val sorted = saved.sortedBy { it.startByte }
+        var expectedStart = 0L
+        for (c in sorted) {
+            if (c.startByte != expectedStart) return false
+            if (c.endByte < c.startByte || c.endByte >= totalBytes) return false
+            if (c.currentByte < c.startByte || c.currentByte > c.endByte + 1L) return false
+            expectedStart = c.endByte + 1L
+        }
+        return expectedStart == totalBytes
+    }
+
+    private suspend fun runSingleStreamDownload(
+        entity: DownloadEntity,
+        workDir: File,
+        targetFile: File,
+        headers: Map<String, String>,
+        initialTotalBytes: Long,
+        supportsRanges: Boolean,
+        pauseFlag: AtomicBoolean,
+        cancelFlag: AtomicBoolean
+    ) {
+        val singlePart = File(workDir, "single.part")
+        var downloaded = if (singlePart.exists() && supportsRanges) singlePart.length() else 0L
+        var totalBytes = initialTotalBytes
+        val reqBuilder = Request.Builder().url(entity.sourceUrl)
+        MediaHttpClient.applyHeaders(reqBuilder, headers)
+        if (downloaded > 0L && supportsRanges) {
+            reqBuilder.header("Range", "bytes=$downloaded-")
+        }
+        val lastEmit = AtomicLong(System.currentTimeMillis())
+        val lastBytes = AtomicLong(downloaded)
+        var emaSpeed = 0L
+
+        setActiveThreads(entity.id, 1)
+        downloadDao.updateProgress(
+            id = entity.id,
+            status = DownloadStatus.DOWNLOADING.name,
+            progress = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 0.99f) else 0f,
+            downloadedBytes = downloaded,
+            totalBytes = totalBytes,
+            speed = 0L
+        )
+
+        MediaHttpClient.downloadClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful && resp.code != 206) {
+                error("Server returned HTTP ${resp.code}")
+            }
+            if (resp.code == 200 && downloaded > 0L) {
+                downloaded = 0L
+                singlePart.delete()
+            }
+            if (totalBytes <= 0L) {
+                totalBytes = (resp.header("Content-Length")?.toLongOrNull() ?: 0L) + downloaded
+            }
+            val body = resp.body ?: error("Empty response body")
+            BufferedOutputStream(FileOutputStream(singlePart, downloaded > 0L), IO_BUFFER_SIZE).use { out ->
+                val buf = ByteArray(IO_BUFFER_SIZE)
+                BufferedInputStream(body.byteStream(), IO_BUFFER_SIZE).use { input ->
+                    while (!pauseFlag.get() && !cancelFlag.get()) {
+                        val read = input.read(buf)
+                        if (read == -1) break
+                        out.write(buf, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        val elapsed = now - lastEmit.get()
+                        if (elapsed >= PROGRESS_EMIT_INTERVAL_MS) {
+                            val inst = ((downloaded - lastBytes.get()).coerceAtLeast(0L) * 1000L) / elapsed
+                            emaSpeed = if (emaSpeed == 0L) inst else (emaSpeed * 3L + inst) / 4L
+                            lastEmit.set(now)
+                            lastBytes.set(downloaded)
+                            val p = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 0.99f) else 0f
+                            downloadDao.updateProgress(
+                                id = entity.id,
+                                status = DownloadStatus.DOWNLOADING.name,
+                                progress = p,
+                                downloadedBytes = downloaded,
+                                totalBytes = totalBytes,
+                                speed = emaSpeed
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (pauseFlag.get() || cancelFlag.get()) {
+            throw CancellationException("Paused or canceled")
+        }
+        if (!singlePart.renameTo(targetFile)) {
+            singlePart.copyTo(targetFile, overwrite = true)
+            singlePart.delete()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Turbo-Charged HLS (.m3u8): 8–10 Concurrent Segments + Sequential Flush
+    // -------------------------------------------------------------------------
 
     private suspend fun runHlsDownload(
         entity: DownloadEntity,
@@ -602,133 +1048,266 @@ class DownloadEngine(
 
         val workDir = vaultStorage.tempWorkDir(entity.id)
         val ext = if (playlist.isFmp4) "mp4" else "ts"
-        val targetFile = vaultStorage.createTargetFile(entity.id, entity.title, ext)
+        val existingTarget = entity.localPath
+            .takeIf { it.isNotBlank() && it.endsWith(".$ext") }
+            ?.let { File(it) }
+            ?.takeIf { it.parentFile?.absolutePath == vaultStorage.vaultDir.absolutePath }
+        val targetFile = existingTarget ?: vaultStorage.createTargetFile(entity.id, entity.title, ext)
         val finalMime = if (playlist.isFmp4) "video/mp4" else "video/mp2t"
 
-        // Download EXT-X-MAP init segment for fMP4 HLS streams
-        val initFile = if (playlist.initMapUrl != null) File(workDir, "init.mp4") else null
-        if (initFile != null && !initFile.exists()) {
-            val initBytes = fetchBytesWithRetry(playlist.initMapUrl!!, headers)
+        val hlsMetaFile = File(workDir, "hls_meta.json")
+        var nextWriteIndex = 0
+        var flushedBytes = 0L
+        if (hlsMetaFile.exists() && targetFile.exists()) {
+            runCatching {
+                val obj = JSONObject(hlsMetaFile.readText())
+                if (obj.optString("playlistUrl") == playlist.playlistUrl &&
+                    obj.optInt("totalSegments") == playlist.segments.size
+                ) {
+                    val savedIdx = obj.optInt("nextWriteIndex", 0)
+                    val savedBytes = obj.optLong("flushedBytes", 0L)
+                    if (savedIdx in 0..playlist.segments.size && savedBytes in 0L..targetFile.length()) {
+                        nextWriteIndex = savedIdx
+                        flushedBytes = savedBytes
+                    }
+                }
+            }
+        }
+        // Truncate any partial tail left after an abrupt kill
+        if (targetFile.exists()) {
+            RandomAccessFile(targetFile, "rw").use { raf ->
+                if (raf.length() != flushedBytes) raf.setLength(flushedBytes)
+            }
+        } else {
+            nextWriteIndex = 0
+            flushedBytes = 0L
+        }
+
+        downloadDao.updateTargetMeta(entity.id, targetFile.absolutePath, entity.totalBytes)
+
+        // Write EXT-X-MAP init segment for fMP4 HLS streams before segment 0
+        if (playlist.initMapUrl != null && nextWriteIndex == 0 && flushedBytes == 0L) {
+            val initBytes = fetchBytesWithRetry(playlist.initMapUrl, headers)
             val decryptedInit = if (playlist.initKeyMethod == "AES-128" && playlist.initKeyUri != null) {
                 decryptAes128(initBytes, playlist.initKeyUri, playlist.initKeyIvHex, 0L, headers)
             } else initBytes
-            initFile.writeBytes(decryptedInit)
+            FileOutputStream(targetFile, false).use { it.write(decryptedInit) }
+            flushedBytes = decryptedInit.size.toLong()
+            saveHlsMeta(hlsMetaFile, playlist.playlistUrl, playlist.segments.size, 0, flushedBytes)
         }
 
         val totalSegments = playlist.segments.size
-        val completedSegments = AtomicInteger(0)
-        val totalDownloadedBytes = AtomicLong(0L)
-        val lastEmitTime = AtomicLong(System.currentTimeMillis())
-        val lastEmitBytes = AtomicLong(0L)
-        val emaSpeed = AtomicLong(0L)
+        val hlsConcurrency = when {
+            configuredThreadCount >= 8 -> 10
+            configuredThreadCount >= 6 -> 8
+            else -> configuredThreadCount.coerceIn(4, 10)
+        }
+        setActiveThreads(entity.id, hlsConcurrency)
 
-        // Check previously completed segments for resume
-        playlist.segments.forEach { seg ->
-            val segFile = File(workDir, "seg_${String.format("%06d", seg.index)}.bin")
+        val completedSegments = AtomicInteger(nextWriteIndex)
+        val totalDownloadedBytes = AtomicLong(flushedBytes)
+        val memoryRing = ConcurrentHashMap<Int, ByteArray>()
+        val memoryBytesUsed = AtomicLong(0L)
+        val flushSignal = Channel<Unit>(Channel.CONFLATED)
+
+        // Count previously buffered on-disk segments past nextWriteIndex for accurate resume UI
+        for (i in nextWriteIndex until totalSegments) {
+            val segFile = File(workDir, "seg_${String.format("%06d", i)}.bin")
             if (segFile.exists() && segFile.length() > 0L) {
                 completedSegments.incrementAndGet()
                 totalDownloadedBytes.addAndGet(segFile.length())
             }
         }
-        lastEmitBytes.set(totalDownloadedBytes.get())
 
-        val semaphore = Semaphore(4)
+        val lastEmitTime = AtomicLong(System.currentTimeMillis())
+        val lastEmitBytes = AtomicLong(totalDownloadedBytes.get())
+        val emaSpeed = AtomicLong(0L)
+
+        suspend fun emitHlsProgress(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            val prev = lastEmitTime.get()
+            val elapsed = now - prev
+            if (!force && elapsed < PROGRESS_EMIT_INTERVAL_MS) return
+            if (!force && !lastEmitTime.compareAndSet(prev, now)) return
+            if (force) lastEmitTime.set(now)
+
+            val done = completedSegments.get()
+            val bytes = totalDownloadedBytes.get()
+            val prevBytes = lastEmitBytes.getAndSet(bytes)
+            val inst = if (elapsed > 0L) ((bytes - prevBytes).coerceAtLeast(0L) * 1000L) / elapsed else 0L
+            val prevSpd = emaSpeed.get()
+            emaSpeed.set(if (prevSpd == 0L) inst else (prevSpd * 3L + inst) / 4L)
+            val frac = (done.toFloat() / totalSegments.toFloat()).coerceIn(0f, 0.99f)
+            val estTotal = if (frac > 0.05f) (bytes / frac).toLong() else entity.totalBytes
+            downloadDao.updateProgress(
+                id = entity.id,
+                status = DownloadStatus.DOWNLOADING.name,
+                progress = frac,
+                downloadedBytes = bytes,
+                totalBytes = maxOf(estTotal, bytes),
+                speed = emaSpeed.get()
+            )
+        }
+
+        val writerIndex = AtomicInteger(nextWriteIndex)
+        val writerBytes = AtomicLong(flushedBytes)
+        val allFetched = AtomicBoolean(false)
+        val semaphore = Semaphore(hlsConcurrency)
+        val diskBuf = ByteArray(IO_BUFFER_SIZE)
+
         coroutineScope {
-            val jobs = playlist.segments.map { seg ->
-                async(Dispatchers.IO) {
-                    if (pauseFlag.get() || cancelFlag.get()) return@async
-                    val segFile = File(workDir, "seg_${String.format("%06d", seg.index)}.bin")
-                    if (segFile.exists() && segFile.length() > 0L) return@async
-
-                    semaphore.withPermit {
-                        if (pauseFlag.get() || cancelFlag.get()) return@withPermit
-                        val rawBytes = fetchBytesWithRetry(seg.url, headers)
-                        val finalBytes = if (seg.keyMethod == "AES-128" && !seg.keyUri.isNullOrBlank()) {
-                            decryptAes128(rawBytes, seg.keyUri, seg.keyIvHex, seg.mediaSequence, headers)
-                        } else {
-                            rawBytes
+            // Sequential writer flushes consecutive completed segments straight into the Vault file
+            val writerJob = async(Dispatchers.IO) {
+                BufferedOutputStream(FileOutputStream(targetFile, flushedBytes > 0L), IO_BUFFER_SIZE).use { out ->
+                    var curIdx = writerIndex.get()
+                    var curBytes = writerBytes.get()
+                    while (curIdx < totalSegments && !cancelFlag.get()) {
+                        var wroteAny = false
+                        while (curIdx < totalSegments && !cancelFlag.get()) {
+                            val memBytes = memoryRing.remove(curIdx)
+                            if (memBytes != null) {
+                                memoryBytesUsed.addAndGet(-memBytes.size.toLong())
+                                out.write(memBytes)
+                                curBytes += memBytes.size.toLong()
+                                curIdx++
+                                wroteAny = true
+                                continue
+                            }
+                            val segFile = File(workDir, "seg_${String.format("%06d", curIdx)}.bin")
+                            if (segFile.exists() && segFile.length() > 0L) {
+                                FileInputStream(segFile).use { inp ->
+                                    while (true) {
+                                        val r = inp.read(diskBuf)
+                                        if (r == -1) break
+                                        out.write(diskBuf, 0, r)
+                                        curBytes += r.toLong()
+                                    }
+                                }
+                                segFile.delete()
+                                curIdx++
+                                wroteAny = true
+                                continue
+                            }
+                            break
                         }
-                        val tmp = File(workDir, "seg_${String.format("%06d", seg.index)}.tmp")
-                        tmp.writeBytes(finalBytes)
-                        tmp.renameTo(segFile)
-
-                        val done = completedSegments.incrementAndGet()
-                        val bytes = totalDownloadedBytes.addAndGet(finalBytes.size.toLong())
-                        val now = System.currentTimeMillis()
-                        val elapsed = now - lastEmitTime.get()
-                        if (elapsed >= 350L || done == totalSegments) {
-                            val inst = if (elapsed > 0) ((bytes - lastEmitBytes.get()).coerceAtLeast(0L) * 1000L) / elapsed else 0L
-                            val prev = emaSpeed.get()
-                            emaSpeed.set(if (prev == 0L) inst else (prev * 3 + inst) / 4)
-                            lastEmitTime.set(now)
-                            lastEmitBytes.set(bytes)
-                            val frac = (done.toFloat() / totalSegments.toFloat()).coerceIn(0f, 0.98f)
-                            val estTotal = if (frac > 0.05f) (bytes / frac).toLong() else entity.totalBytes
-                            downloadDao.updateProgress(
-                                id = entity.id,
-                                status = DownloadStatus.DOWNLOADING.name,
-                                progress = frac,
-                                downloadedBytes = bytes,
-                                totalBytes = maxOf(estTotal, bytes),
-                                speed = emaSpeed.get()
-                            )
+                        if (wroteAny) {
+                            out.flush()
+                            writerIndex.set(curIdx)
+                            writerBytes.set(curBytes)
+                            saveHlsMeta(hlsMetaFile, playlist.playlistUrl, totalSegments, curIdx, curBytes)
+                        }
+                        if (curIdx >= totalSegments) break
+                        if (allFetched.get() || pauseFlag.get()) {
+                            // Final drain check after producers exit
+                            val nextMem = memoryRing.containsKey(curIdx)
+                            val nextFile = File(workDir, "seg_${String.format("%06d", curIdx)}.bin").let {
+                                it.exists() && it.length() > 0L
+                            }
+                            if (!nextMem && !nextFile) break
+                        } else {
+                            flushSignal.receiveCatching()
                         }
                     }
                 }
             }
-            jobs.awaitAll()
+
+            try {
+                val jobs = playlist.segments.drop(nextWriteIndex).map { seg ->
+                    async(Dispatchers.IO) {
+                        if (pauseFlag.get() || cancelFlag.get()) return@async
+                        val segFile = File(workDir, "seg_${String.format("%06d", seg.index)}.bin")
+                        if (segFile.exists() && segFile.length() > 0L) {
+                            flushSignal.trySend(Unit)
+                            return@async
+                        }
+
+                        semaphore.withPermit {
+                            if (pauseFlag.get() || cancelFlag.get()) return@withPermit
+                            val rawBytes = fetchBytesWithRetry(seg.url, headers)
+                            val finalBytes = if (seg.keyMethod == "AES-128" && !seg.keyUri.isNullOrBlank()) {
+                                decryptAes128(rawBytes, seg.keyUri, seg.keyIvHex, seg.mediaSequence, headers)
+                            } else {
+                                rawBytes
+                            }
+
+                            val windowDelta = seg.index - writerIndex.get()
+                            val keepInMemory = windowDelta in 0 until HLS_MEMORY_WINDOW &&
+                                (memoryBytesUsed.get() + finalBytes.size.toLong()) <= HLS_MEMORY_MAX_BYTES
+
+                            if (keepInMemory) {
+                                memoryBytesUsed.addAndGet(finalBytes.size.toLong())
+                                memoryRing[seg.index] = finalBytes
+                            } else {
+                                val tmp = File(workDir, "seg_${String.format("%06d", seg.index)}.tmp")
+                                tmp.writeBytes(finalBytes)
+                                tmp.renameTo(segFile)
+                            }
+                            flushSignal.trySend(Unit)
+
+                            completedSegments.incrementAndGet()
+                            totalDownloadedBytes.addAndGet(finalBytes.size.toLong())
+                            emitHlsProgress(false)
+                        }
+                    }
+                }
+                jobs.awaitAll()
+            } finally {
+                allFetched.set(true)
+                flushSignal.trySend(Unit)
+                flushSignal.close()
+                writerJob.await()
+            }
         }
 
         if (pauseFlag.get() || cancelFlag.get()) {
+            if (!cancelFlag.get()) {
+                // Persist any still-in-memory out-of-order segments to disk so resume doesn't lose them
+                memoryRing.forEach { (idx, bytes) ->
+                    val segFile = File(workDir, "seg_${String.format("%06d", idx)}.bin")
+                    if (!segFile.exists()) {
+                        runCatching { segFile.writeBytes(bytes) }
+                    }
+                }
+                emitHlsProgress(true)
+            }
             throw CancellationException("Paused or canceled")
         }
 
-        // Assemble decrypted segments into a single local playable file inside Vault
-        downloadDao.updateProgress(
-            id = entity.id,
-            status = DownloadStatus.MERGING.name,
-            progress = 0.98f,
-            downloadedBytes = totalDownloadedBytes.get(),
-            totalBytes = totalDownloadedBytes.get(),
-            speed = 0L
-        )
-
-        FileOutputStream(targetFile).use { out ->
-            val buf = ByteArray(64 * 1024)
-            if (initFile != null && initFile.exists()) {
-                FileInputStream(initFile).use { inp ->
-                    while (true) {
-                        val r = inp.read(buf)
-                        if (r == -1) break
-                        out.write(buf, 0, r)
-                    }
-                }
-            }
-            for (seg in playlist.segments) {
-                val segFile = File(workDir, "seg_${String.format("%06d", seg.index)}.bin")
-                if (!segFile.exists()) error("Missing HLS segment #${seg.index}")
-                FileInputStream(segFile).use { inp ->
-                    while (true) {
-                        val r = inp.read(buf)
-                        if (r == -1) break
-                        out.write(buf, 0, r)
-                    }
-                }
-            }
+        if (writerIndex.get() < totalSegments) {
+            error("Missing HLS segment #${writerIndex.get()} during assembly")
         }
 
         val updatedEntity = entity.copy(
             extension = ext,
             mimeType = finalMime,
             fileName = "${entity.title}.$ext",
+            localPath = targetFile.absolutePath,
             durationMs = if (entity.durationMs > 0L) entity.durationMs else playlist.totalDurationMs
         )
         downloadDao.upsert(updatedEntity)
         finalizeDownload(updatedEntity, targetFile)
     }
 
+    private fun saveHlsMeta(
+        metaFile: File,
+        playlistUrl: String,
+        totalSegments: Int,
+        nextWriteIndex: Int,
+        flushedBytes: Long
+    ) {
+        runCatching {
+            val obj = JSONObject()
+            obj.put("playlistUrl", playlistUrl)
+            obj.put("totalSegments", totalSegments)
+            obj.put("nextWriteIndex", nextWriteIndex)
+            obj.put("flushedBytes", flushedBytes)
+            metaFile.writeText(obj.toString())
+        }
+    }
+
     private suspend fun finalizeDownload(entity: DownloadEntity, targetFile: File) {
         vaultStorage.cleanupTemp(entity.id)
+        downloadChunkDao?.deleteForDownload(entity.id)
         val isAudio = entity.mimeType.startsWith("audio/")
         val (thumbPath, detectedDuration) = vaultStorage.extractMetadataAndThumbnail(
             downloadId = entity.id,
@@ -745,22 +1324,34 @@ class DownloadEngine(
         )
     }
 
-    private fun fetchBytesWithRetry(url: String, headers: Map<String, String>, retries: Int = 3): ByteArray {
+    private fun fetchBytesWithRetry(url: String, headers: Map<String, String>, retries: Int = 4): ByteArray {
         var lastError: Exception? = null
-        repeat(retries) {
+        val buf = ByteArray(IO_BUFFER_SIZE)
+        repeat(retries) { attempt ->
             try {
                 val req = Request.Builder()
                     .url(url)
                     .get()
                     .apply { MediaHttpClient.applyHeaders(this, headers) }
                     .build()
-                MediaHttpClient.client.newCall(req).execute().use { resp ->
+                MediaHttpClient.downloadClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code} fetching segment")
-                    return resp.body?.bytes() ?: error("Empty segment body")
+                    val body = resp.body ?: error("Empty segment body")
+                    val expected = body.contentLength().takeIf { it > 0L && it <= 16L * 1024L * 1024L }?.toInt()
+                        ?: (256 * 1024)
+                    val out = ByteArrayOutputStream(expected)
+                    BufferedInputStream(body.byteStream(), IO_BUFFER_SIZE).use { input ->
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r == -1) break
+                            out.write(buf, 0, r)
+                        }
+                    }
+                    return out.toByteArray()
                 }
             } catch (e: Exception) {
                 lastError = e
-                Thread.sleep(300L * (it + 1))
+                Thread.sleep((300L * (1L shl attempt)).coerceAtMost(3_000L))
             }
         }
         throw lastError ?: IllegalStateException("Failed fetching HLS segment")

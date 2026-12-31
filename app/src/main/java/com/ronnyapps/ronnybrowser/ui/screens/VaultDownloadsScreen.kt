@@ -159,6 +159,8 @@ fun VaultDownloadsScreen(
 
     val completed by app.downloadEngine.completedDownloads.collectAsState()
     val queue by app.downloadEngine.queuedDownloads.collectAsState()
+    val activeThreadsById by app.downloadEngine.activeThreadsById.collectAsState()
+    val aggregateProgress by app.downloadEngine.aggregateProgress.collectAsState()
     val folders by app.database.vaultFolderDao().observeAll().collectAsState(initial = emptyList())
 
     var activeSectionQueue by remember { mutableStateOf(initialTabQueue) }
@@ -650,9 +652,47 @@ fun VaultDownloadsScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (aggregateProgress.activeCount > 0) {
+                            item(key = "live_telemetry_banner") {
+                                val totalActiveThreads = activeThreadsById.values.sum()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(ext.accentPrimary.copy(alpha = 0.12f))
+                                        .border(1.dp, ext.accentPrimary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            "${aggregateProgress.activeCount} active download${if (aggregateProgress.activeCount == 1) "" else "s"}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (totalActiveThreads > 0) {
+                                            Text(
+                                                "$totalActiveThreads active threads • Turbo engine",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        FormatUtils.formatSpeed(aggregateProgress.totalSpeedBytesPerSec),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ext.accentPrimary
+                                    )
+                                }
+                            }
+                        }
                         items(queue, key = { it.id }) { item ->
                             QueueDownloadRow(
                                 item = item,
+                                activeThreads = activeThreadsById[item.id] ?: 0,
                                 accent = ext.accentPrimary,
                                 onPause = { haptics.tap(); app.downloadEngine.pause(item.id) },
                                 onResume = { haptics.tap(); app.downloadEngine.resume(item.id) },
@@ -1212,6 +1252,7 @@ private fun VaultVideoCard(
 @Composable
 private fun QueueDownloadRow(
     item: DownloadEntity,
+    activeThreads: Int,
     accent: Color,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -1234,17 +1275,36 @@ private fun QueueDownloadRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    item.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        item.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (status == DownloadStatus.DOWNLOADING && activeThreads > 0) {
+                        val badgeLabel = if (activeThreads == 1) "1 stream" else "$activeThreads threads"
+                        Text(
+                            badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(accent.copy(alpha = 0.16f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 val statusText = when (status) {
                     DownloadStatus.QUEUED -> "Queued..."
-                    DownloadStatus.DOWNLOADING -> "${FormatUtils.formatSpeed(item.speedBytesPerSec)} • $pct% ${if (eta.isNotBlank()) "• $eta" else ""}"
+                    DownloadStatus.DOWNLOADING -> "${FormatUtils.formatSpeed(item.speedBytesPerSec)} • $pct%${if (eta.isNotBlank()) " • $eta" else ""}"
                     DownloadStatus.MERGING -> "Assembling into Private Vault..."
                     DownloadStatus.PAUSED -> "Paused • $pct%"
                     DownloadStatus.FAILED -> item.errorMessage ?: "Failed"

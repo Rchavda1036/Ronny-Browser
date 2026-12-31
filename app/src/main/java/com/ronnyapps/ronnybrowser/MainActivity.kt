@@ -2,30 +2,31 @@ package com.ronnyapps.ronnybrowser
 
 import android.content.Intent
 import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import com.ronnyapps.ronnybrowser.browser.BrowserViewModel
 import com.ronnyapps.ronnybrowser.data.repository.PasscodeScope
+import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
 import com.ronnyapps.ronnybrowser.ui.screens.BrowserScreen
 import com.ronnyapps.ronnybrowser.ui.screens.PasscodeMode
 import com.ronnyapps.ronnybrowser.ui.screens.PasscodeScreen
@@ -37,7 +38,7 @@ class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
     private var vaultRelockTick by mutableIntStateOf(0)
     private var lastBackgroundedElapsedMs: Long = 0L
-    private var showPrivacyCurtain by mutableStateOf(false)
+    private var isRecentsPrivacyActive by mutableStateOf(false)
 
     companion object {
         private const val PASSCODE_GRACE_MS = 5_000L
@@ -46,8 +47,6 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        // Secure Recents protection without any notification-shade flash
-        applyRecentsPrivacyFlags(true)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
 
@@ -59,7 +58,6 @@ class MainActivity : FragmentActivity() {
                 val lightIcons = !settings.themeId.isDark
                 controller.isAppearanceLightStatusBars = lightIcons
                 controller.isAppearanceLightNavigationBars = lightIcons
-                applyRecentsPrivacyFlags(settings.hideRecentsContent)
             }
 
             RonnyBrowserTheme(
@@ -92,40 +90,39 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
-                    // Shown ONLY during true ON_STOP (never on ON_PAUSE or onWindowFocusChanged!)
-                    if (showPrivacyCurtain && settings.hideRecentsContent) {
+                    // Ronny Logo Recents cover shown ONLY on user leave / true ON_STOP
+                    // (never on ON_PAUSE or onWindowFocusChanged — zero notification-shade flash)
+                    if (isRecentsPrivacyActive && settings.hideRecentsContent) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .zIndex(1000f)
-                                .background(Color.Black)
-                        )
+                                .background(MaterialTheme.colorScheme.background),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            RonnyBrandBadge(size = 132.dp)
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun applyRecentsPrivacyFlags(hideInRecents: Boolean) {
-        if (hideInRecents) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            setRecentsScreenshotEnabled(!hideInRecents)
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (viewModel.settings.value.hideRecentsContent) {
+            isRecentsPrivacyActive = true
         }
     }
 
     override fun onStart() {
         super.onStart()
-        // Clear privacy overlay before the first visible frame
-        showPrivacyCurtain = false
+        isRecentsPrivacyActive = false
     }
 
     override fun onResume() {
         super.onResume()
-        showPrivacyCurtain = false
+        isRecentsPrivacyActive = false
         if (lastBackgroundedElapsedMs > 0L) {
             val elapsed = SystemClock.elapsedRealtime() - lastBackgroundedElapsedMs
             lastBackgroundedElapsedMs = 0L
@@ -147,7 +144,7 @@ class MainActivity : FragmentActivity() {
         super.onStop()
         lastBackgroundedElapsedMs = SystemClock.elapsedRealtime()
         if (viewModel.settings.value.hideRecentsContent) {
-            showPrivacyCurtain = true
+            isRecentsPrivacyActive = true
         }
     }
 

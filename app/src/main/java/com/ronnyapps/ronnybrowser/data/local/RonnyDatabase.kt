@@ -17,9 +17,10 @@ import kotlinx.coroutines.launch
         TabEntity::class,
         VaultFolderEntity::class,
         DownloadEntity::class,
+        DownloadChunkEntity::class,
         VideoMarkerEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class RonnyDatabase : RoomDatabase() {
@@ -28,6 +29,7 @@ abstract class RonnyDatabase : RoomDatabase() {
     abstract fun tabDao(): TabDao
     abstract fun vaultFolderDao(): VaultFolderDao
     abstract fun downloadDao(): DownloadDao
+    abstract fun downloadChunkDao(): DownloadChunkDao
     abstract fun videoMarkerDao(): VideoMarkerDao
 
     companion object {
@@ -52,6 +54,25 @@ abstract class RonnyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `download_chunks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `downloadId` TEXT NOT NULL,
+                        `chunkIndex` INTEGER NOT NULL,
+                        `startByte` INTEGER NOT NULL,
+                        `currentByte` INTEGER NOT NULL,
+                        `endByte` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_chunks_downloadId` ON `download_chunks` (`downloadId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_download_chunks_downloadId_chunkIndex` ON `download_chunks` (`downloadId`, `chunkIndex`)")
+            }
+        }
+
         fun getInstance(context: Context): RonnyDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -59,7 +80,7 @@ abstract class RonnyDatabase : RoomDatabase() {
                     RonnyDatabase::class.java,
                     "ronny_browser.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

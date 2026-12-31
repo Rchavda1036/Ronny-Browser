@@ -479,6 +479,35 @@ fun SettingsScreen(
                             )
                         }
                         HorizontalDivider(color = ext.borderSubtle)
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Download Threads (Speed)", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                                Text("${settings.downloadThreadCount} threads", color = ext.accentPrimary, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "Multi-threaded byte-range chunking with dynamic work-stealing & zero-copy writes",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Slider(
+                                value = settings.downloadThreadCount.toFloat(),
+                                onValueChange = { v ->
+                                    val next = v.toInt().coerceIn(4, 8)
+                                    if (next != settings.downloadThreadCount) {
+                                        haptics.tick()
+                                        scope.launch { repo.setDownloadThreadCount(next) }
+                                    }
+                                },
+                                valueRange = 4f..8f,
+                                steps = 3,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = ext.accentPrimary,
+                                    activeTrackColor = ext.accentPrimary
+                                )
+                            )
+                        }
+                        HorizontalDivider(color = ext.borderSubtle)
                         SettingSwitchItem(
                             title = "Show Public Phone Downloads in Folder/Move Menu",
                             subtitle = "OFF by default to prevent accidental moves from Private Vault to public Gallery",
@@ -521,7 +550,7 @@ fun SettingsScreen(
                     SettingsGroupCard("Privacy & Security") {
                         SettingSwitchItem(
                             title = "Hide Content in Recent Apps",
-                            subtitle = "Blocks screenshots and blacks out browser & Vault previews in the Overview tray",
+                            subtitle = "Covers Recent Apps previews with the Ronny logo while keeping screenshots & screen recording allowed",
                             checked = settings.hideRecentsContent,
                             leadingIcon = Icons.Rounded.VisibilityOff,
                             onCheckedChange = { v -> scope.launch { repo.setHideRecentsContent(v) } }

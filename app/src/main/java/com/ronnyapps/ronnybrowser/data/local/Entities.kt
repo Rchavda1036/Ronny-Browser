@@ -111,3 +111,19 @@ data class VideoMarkerEntity(
     val noteText: String,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "download_chunks",
+    indices = [
+        Index(value = ["downloadId"]),
+        Index(value = ["downloadId", "chunkIndex"], unique = true)
+    ]
+)
+data class DownloadChunkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val downloadId: String,
+    val chunkIndex: Int,
+    val startByte: Long,
+    val currentByte: Long,
+    val endByte: Long
+)

@@ -174,6 +174,7 @@ data class BrowserSettings(
     val autoOpenNativePlayer: Boolean = false,
     val backgroundAudioPlayback: Boolean = true,
     val maxConcurrentDownloads: Int = 3,
+    val downloadThreadCount: Int = 8,
     val showPublicDownloadsInMenus: Boolean = false,
     val discreetNotifications: Boolean = false,
     // Security & 4-Digit Passcode
@@ -203,6 +204,7 @@ class SettingsRepository(private val context: Context) {
         val AUTO_OPEN_NATIVE_PLAYER = booleanPreferencesKey("auto_open_native_player")
         val BACKGROUND_AUDIO = booleanPreferencesKey("background_audio_playback")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
+        val DOWNLOAD_THREAD_COUNT = intPreferencesKey("download_thread_count")
         val SHOW_PUBLIC_DOWNLOADS = booleanPreferencesKey("show_public_downloads_in_menus")
         val DISCREET_NOTIFICATIONS = booleanPreferencesKey("discreet_notifications")
         val PASSCODE_ENABLED = booleanPreferencesKey("passcode_enabled")
@@ -232,6 +234,7 @@ class SettingsRepository(private val context: Context) {
             autoOpenNativePlayer = prefs[Keys.AUTO_OPEN_NATIVE_PLAYER] ?: false,
             backgroundAudioPlayback = prefs[Keys.BACKGROUND_AUDIO] ?: true,
             maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 3).coerceIn(1, 5),
+            downloadThreadCount = (prefs[Keys.DOWNLOAD_THREAD_COUNT] ?: 8).coerceIn(4, 8),
             showPublicDownloadsInMenus = prefs[Keys.SHOW_PUBLIC_DOWNLOADS] ?: false,
             discreetNotifications = prefs[Keys.DISCREET_NOTIFICATIONS] ?: false,
             passcodeEnabled = prefs[Keys.PASSCODE_ENABLED] ?: false,
@@ -260,6 +263,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setBackgroundAudioPlayback(enabled: Boolean) = edit { it[Keys.BACKGROUND_AUDIO] = enabled }
     suspend fun setMaxConcurrentDownloads(count: Int) = edit {
         it[Keys.MAX_CONCURRENT_DOWNLOADS] = count.coerceIn(1, 5)
+    }
+    suspend fun setDownloadThreadCount(count: Int) = edit {
+        it[Keys.DOWNLOAD_THREAD_COUNT] = count.coerceIn(4, 8)
     }
     suspend fun setShowPublicDownloadsInMenus(show: Boolean) = edit {
         it[Keys.SHOW_PUBLIC_DOWNLOADS] = show

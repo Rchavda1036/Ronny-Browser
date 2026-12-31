@@ -158,11 +158,32 @@ interface DownloadDao {
     @Query("UPDATE downloads SET thumbnailPath = :thumbnailPath, updatedAt = :now WHERE id = :id")
     suspend fun updateThumbnail(id: String, thumbnailPath: String?, now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE downloads SET localPath = :localPath, totalBytes = :totalBytes, updatedAt = :now WHERE id = :id")
+    suspend fun updateTargetMeta(id: String, localPath: String, totalBytes: Long, now: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
 
     @Query("DELETE FROM downloads WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
+}
+
+@Dao
+interface DownloadChunkDao {
+    @Query("SELECT * FROM download_chunks WHERE downloadId = :downloadId ORDER BY chunkIndex ASC")
+    suspend fun getForDownload(downloadId: String): List<DownloadChunkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(chunk: DownloadChunkEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(chunks: List<DownloadChunkEntity>)
+
+    @Query("DELETE FROM download_chunks WHERE downloadId = :downloadId")
+    suspend fun deleteForDownload(downloadId: String)
+
+    @Query("DELETE FROM download_chunks WHERE downloadId IN (:downloadIds)")
+    suspend fun deleteForDownloads(downloadIds: List<String>)
 }
 
 @Dao
