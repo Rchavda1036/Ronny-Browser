@@ -57,7 +57,8 @@ class DownloadEngine(
     private val context: Context,
     private val downloadDao: DownloadDao,
     val vaultStorage: VaultStorage,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val videoMarkerDao: com.ronnyapps.ronnybrowser.data.local.VideoMarkerDao? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -249,6 +250,7 @@ class DownloadEngine(
                 vaultStorage.cleanupTemp(id)
             }
             downloadDao.deleteByIds(ids)
+            videoMarkerDao?.deleteForVideos(ids)
         }
     }
 

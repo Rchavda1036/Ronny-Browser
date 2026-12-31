@@ -1,8 +1,10 @@
 package com.ronnyapps.ronnybrowser
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -10,10 +12,10 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -22,8 +24,6 @@ import androidx.compose.ui.zIndex
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.ronnyapps.ronnybrowser.browser.BrowserViewModel
 import com.ronnyapps.ronnybrowser.data.repository.PasscodeScope
 import com.ronnyapps.ronnybrowser.ui.screens.BrowserScreen
@@ -35,13 +35,18 @@ class MainActivity : FragmentActivity() {
     private val viewModel: BrowserViewModel by viewModels()
     private var openVaultTrigger by mutableStateOf(false)
     private var appUnlocked by mutableStateOf(false)
-    private var wentToBackground by mutableStateOf(false)
+    private var vaultRelockTick by mutableIntStateOf(0)
+    private var lastBackgroundedElapsedMs: Long = 0L
     private var showPrivacyCurtain by mutableStateOf(false)
+
+    companion object {
+        private const val PASSCODE_GRACE_MS = 5_000L
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        // Enable secure Recents protection immediately before first frame
+        // Secure Recents protection without any notification-shade flash
         applyRecentsPrivacyFlags(true)
         enableEdgeToEdge()
         handleIncomingIntent(intent)
@@ -55,24 +60,6 @@ class MainActivity : FragmentActivity() {
                 controller.isAppearanceLightStatusBars = lightIcons
                 controller.isAppearanceLightNavigationBars = lightIcons
                 applyRecentsPrivacyFlags(settings.hideRecentsContent)
-            }
-
-            DisposableEffect(lifecycle, settings.hideRecentsContent) {
-                val observer = LifecycleEventObserver { _, event ->
-                    when (event) {
-                        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                            if (settings.hideRecentsContent) {
-                                showPrivacyCurtain = true
-                            }
-                        }
-                        Lifecycle.Event.ON_RESUME -> {
-                            showPrivacyCurtain = false
-                        }
-                        else -> Unit
-                    }
-                }
-                lifecycle.addObserver(observer)
-                onDispose { lifecycle.removeObserver(observer) }
             }
 
             RonnyBrowserTheme(
@@ -100,11 +87,12 @@ class MainActivity : FragmentActivity() {
                         BrowserScreen(
                             viewModel = viewModel,
                             openVaultTrigger = openVaultTrigger,
+                            vaultRelockTick = vaultRelockTick,
                             onConsumeVaultTrigger = { openVaultTrigger = false }
                         )
                     }
 
-                    // Double-layer zero-leak opaque black privacy curtain for Recent Apps tray
+                    // Shown ONLY during true ON_STOP (never on ON_PAUSE or onWindowFocusChanged!)
                     if (showPrivacyCurtain && settings.hideRecentsContent) {
                         Box(
                             modifier = Modifier
@@ -115,15 +103,6 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
-        }
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus && viewModel.settings.value.hideRecentsContent) {
-            showPrivacyCurtain = true
-        } else if (hasFocus) {
-            showPrivacyCurtain = false
         }
     }
 
@@ -138,22 +117,45 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Clear privacy overlay before the first visible frame
+        showPrivacyCurtain = false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showPrivacyCurtain = false
+        if (lastBackgroundedElapsedMs > 0L) {
+            val elapsed = SystemClock.elapsedRealtime() - lastBackgroundedElapsedMs
+            lastBackgroundedElapsedMs = 0L
+            // 5-second grace period: quick switches/notification checks never re-lock
+            if (elapsed > PASSCODE_GRACE_MS) {
+                val s = viewModel.settings.value
+                if (s.passcodeEnabled && s.passcodeHashHex.isNotBlank()) {
+                    if (s.passcodeScope == PasscodeScope.WHOLE_APP) {
+                        appUnlocked = false
+                    } else {
+                        vaultRelockTick += 1
+                    }
+                }
+            }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
-        wentToBackground = true
+        lastBackgroundedElapsedMs = SystemClock.elapsedRealtime()
         if (viewModel.settings.value.hideRecentsContent) {
             showPrivacyCurtain = true
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        if (wentToBackground) {
-            wentToBackground = false
-            val s = viewModel.settings.value
-            if (s.passcodeEnabled && s.passcodeScope == PasscodeScope.WHOLE_APP) {
-                appUnlocked = false
-            }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Reset any stuck WebView scale/viewport when rotating between landscape and portrait
+        if (viewModel.fullscreenCustomView.value == null) {
+            viewModel.resetActiveWebViewViewport()
         }
     }
 

@@ -99,3 +99,15 @@ data class DownloadEntity(
             DownloadStatus.FAILED
         }
 }
+
+@Entity(
+    tableName = "video_markers",
+    indices = [Index(value = ["videoId"]), Index(value = ["timestampMs"])]
+)
+data class VideoMarkerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val videoId: String,
+    val timestampMs: Long,
+    val noteText: String,
+    val createdAt: Long = System.currentTimeMillis()
+)

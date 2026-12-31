@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.IntOffset
  * All springs deliberately travel with physical impact, subtle overshoot, and soft settle.
  */
 object RonnyMotion {
-    val ImpactDamping = 0.72f
+    val ImpactDamping = 0.74f
     val ImpactStiffness = 260f
 
     val WeightedDamping = 0.82f
@@ -55,16 +55,16 @@ object RonnyMotion {
         spring(dampingRatio = WeightedDamping, stiffness = WeightedStiffness)
 
     val SmoothEase: TweenSpec<Float> =
-        tween(durationMillis = 360, easing = SmoothEasing)
+        tween(durationMillis = 340, easing = SmoothEasing)
 
     val ScreenFade: TweenSpec<Float> =
-        tween(durationMillis = 320, easing = SmoothEasing)
+        tween(durationMillis = 340, easing = SmoothEasing)
 
     val HudFade: TweenSpec<Float> =
         tween(durationMillis = 300, easing = SmoothEasing)
 
     val ColorCrossfade: TweenSpec<Color> =
-        tween(durationMillis = 360, easing = SmoothEasing)
+        tween(durationMillis = 340, easing = SmoothEasing)
 
     val PressRebound: SpringSpec<Float> =
         spring(dampingRatio = 0.65f, stiffness = 320f)

@@ -95,6 +95,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -116,6 +118,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -136,6 +139,7 @@ import com.ronnyapps.ronnybrowser.data.repository.AppThemeId
 import com.ronnyapps.ronnybrowser.data.repository.OmniboxSuggestion
 import com.ronnyapps.ronnybrowser.data.repository.PasscodeScope
 import com.ronnyapps.ronnybrowser.media.MediaKind
+import com.ronnyapps.ronnybrowser.media.MediaSniffer
 import com.ronnyapps.ronnybrowser.player.PlayerActivity
 import com.ronnyapps.ronnybrowser.player.WebFullscreenOverlay
 import com.ronnyapps.ronnybrowser.ui.components.MediaDownloadSheet
@@ -161,17 +165,19 @@ private enum class AppOverlayScreen {
 fun BrowserScreen(
     viewModel: BrowserViewModel,
     openVaultTrigger: Boolean,
+    vaultRelockTick: Int = 0,
     onConsumeVaultTrigger: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptics = LocalRonnyHaptics.current
     val ext = LocalRonnyColors.current
     val scope = rememberCoroutineScope()
 
     val tabs by viewModel.tabs.collectAsState()
     val activeTabId by viewModel.activeTabId.collectAsState()
-    val activeTab = remember(tabs, activeTabId) {
-        tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+    val activeTab by remember(tabs, activeTabId) {
+        derivedStateOf { tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull() }
     }
     val settings by viewModel.settings.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
@@ -197,6 +203,13 @@ fun BrowserScreen(
     var mediaSheetOpen by remember { mutableStateOf(false) }
     var showBookmarkEditor by remember { mutableStateOf(false) }
 
+    val anySheetOpen by remember {
+        derivedStateOf { ronnySheetOpen || quickThemeSheetOpen || mediaSheetOpen }
+    }
+    val sheetScrim = remember(ext.isDark) {
+        Color.Black.copy(alpha = if (ext.isDark) 0.45f else 0.32f)
+    }
+
     val activeUrl = activeTab?.url ?: SmartUrlUtils.HOME_URL
     val isHome = SmartUrlUtils.isHomeUrl(activeUrl)
     val isIncognito = activeTab?.isIncognito == true
@@ -213,10 +226,14 @@ fun BrowserScreen(
     val siteAdBlockEnabled = remember(settings, activeHost) {
         settings.adBlockEnabled && (activeHost.isBlank() || activeHost !in settings.adBlockWhitelistedHosts)
     }
-    val nonDrmMedia = remember(activeTab?.detectedMedia) {
-        activeTab?.detectedMedia?.filter { !it.isDrmProtected }.orEmpty()
+    val isDownloadBlockedSite = remember(activeUrl) {
+        MediaSniffer.isDownloadBlockedUrl(activeUrl)
     }
-    val hasDetectedMedia = !isHome && nonDrmMedia.isNotEmpty()
+    val nonDrmMedia = remember(activeTab?.detectedMedia, isDownloadBlockedSite) {
+        if (isDownloadBlockedSite) emptyList()
+        else activeTab?.detectedMedia?.filter { !it.isDrmProtected }.orEmpty()
+    }
+    val hasDetectedMedia = !isHome && !isDownloadBlockedSite && nonDrmMedia.isNotEmpty()
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -241,6 +258,12 @@ fun BrowserScreen(
         currentScreen = AppOverlayScreen.VAULT
     }
 
+    LaunchedEffect(vaultRelockTick) {
+        if (vaultRelockTick > 0) {
+            vaultUnlocked = false
+        }
+    }
+
     LaunchedEffect(openVaultTrigger) {
         if (openVaultTrigger) {
             openVaultScreen(downloadAgg.activeCount > 0)
@@ -250,7 +273,7 @@ fun BrowserScreen(
 
     // Inline on-page video Download button opens the Vault Download Sheet directly
     LaunchedEffect(openSheetTick) {
-        if (openSheetTick > 0) {
+        if (openSheetTick > 0 && !isDownloadBlockedSite) {
             mediaSheetOpen = true
         }
     }
@@ -274,6 +297,12 @@ fun BrowserScreen(
         }
     }
 
+    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && anySheetOpen) {
+        Modifier.blur(8.dp)
+    } else {
+        Modifier
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = currentScreen,
@@ -288,7 +317,7 @@ fun BrowserScreen(
                         fadeOut(RonnyMotion.ScreenFade))
             },
             label = "app_overlay_screen",
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().then(blurModifier)
         ) { screen ->
             when (screen) {
                 AppOverlayScreen.TABS -> TabSwitcherOverlay(
@@ -321,6 +350,7 @@ fun BrowserScreen(
                         )
                     } else {
                         val activePagePromptMedia = if (!isHome &&
+                            !isDownloadBlockedSite &&
                             nonDrmMedia.isNotEmpty() &&
                             activeTab?.vaultPromptDismissedForUrl != activeUrl
                         ) {
@@ -329,6 +359,12 @@ fun BrowserScreen(
 
                         VaultDownloadsScreen(
                             showPublicDownloadsInMenus = settings.showPublicDownloadsInMenus,
+                            showThumbnails = settings.showVaultThumbnails,
+                            onToggleShowThumbnails = {
+                                scope.launch {
+                                    viewModel.settingsRepo.setShowVaultThumbnails(!settings.showVaultThumbnails)
+                                }
+                            },
                             initialTabQueue = vaultInitialQueue,
                             currentPageMedia = activePagePromptMedia,
                             currentPageMediaCount = nonDrmMedia.size,
@@ -372,384 +408,386 @@ fun BrowserScreen(
                             .background(if (isIncognito) ext.incognitoBg else MaterialTheme.colorScheme.background)
                     ) {
                         val isTablet = maxWidth >= 600.dp
+                        val showTopBar = !isHome || isTablet
+                        val topBarHeightPx = remember(density) { with(density) { 62.dp.toPx() } }
+                        val bottomHidePx = remember(density) { with(density) { 104.dp.toPx() } }
+                        // GPU-only bar reveal progress: ZERO WebView layout/height/padding animation!
+                        val barReveal by animateFloatAsState(
+                            targetValue = if (barsVisible) 1f else 0f,
+                            animationSpec = RonnyMotion.impactFloat(),
+                            label = "bar_reveal"
+                        )
 
                         Box(modifier = Modifier.fillMaxSize()) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                // Auto-Hiding Top Address Bar (visible on web pages or tablet)
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = (!isHome || isTablet) && barsVisible,
-                                    enter = slideInVertically(
-                                        initialOffsetY = { -it },
-                                        animationSpec = RonnyMotion.weightedIntOffset()
-                                    ) + fadeIn(RonnyMotion.ScreenFade),
-                                    exit = slideOutVertically(
-                                        targetOffsetY = { -it },
-                                        animationSpec = RonnyMotion.weightedIntOffset()
-                                    ) + fadeOut(RonnyMotion.ScreenFade)
+                            // Main Content fills full screen with static insets; glides purely on GPU graphicsLayer!
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (!isHome || isTablet) Modifier.statusBarsPadding() else Modifier)
+                                    .graphicsLayer {
+                                        translationY = if (!isHome) barReveal * topBarHeightPx else 0f
+                                    }
+                            ) {
+                                AnimatedContent(
+                                    targetState = Triple(activeTab?.id.orEmpty(), isHome, isIncognito),
+                                    transitionSpec = {
+                                        (fadeIn(RonnyMotion.ScreenFade) +
+                                            scaleIn(initialScale = 0.985f, animationSpec = RonnyMotion.weightedFloat())) togetherWith
+                                            fadeOut(RonnyMotion.ScreenFade)
+                                    },
+                                    label = "browser_content"
+                                ) { (tabId, home, incognito) ->
+                                    if (home || tabId.isBlank()) {
+                                        HomePage(
+                                            isIncognito = incognito,
+                                            speedDial = speedDial,
+                                            onFocusSearch = {
+                                                haptics.tap()
+                                                omniboxInput = ""
+                                                omniboxFocused = true
+                                            },
+                                            onOpenUrl = {
+                                                haptics.tap()
+                                                viewModel.navigate(it)
+                                            },
+                                            onSaveBookmark = { id, t, u, f, p ->
+                                                haptics.confirm()
+                                                viewModel.saveBookmark(id, t, u, f, p)
+                                            },
+                                            onDeleteBookmark = { viewModel.deleteBookmark(it) }
+                                        )
+                                    } else {
+                                        WebViewContainerWithRefresh(
+                                            tabId = tabId,
+                                            isLoading = activeTab?.isLoading == true,
+                                            accentArgb = accent.toArgb(),
+                                            surfaceArgb = MaterialTheme.colorScheme.surfaceContainer.toArgb(),
+                                            viewModel = viewModel
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Auto-Hiding Top Address Bar (overlaid, GPU graphicsLayer only — never forces WebView relayout!)
+                            if (showTopBar) {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            translationY = -(1f - barReveal) * (topBarHeightPx * 1.6f)
+                                            alpha = barReveal.coerceIn(0f, 1f)
+                                        }
+                                        .background(chromeBg)
+                                        .statusBarsPadding()
                                 ) {
-                                    Column(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(chromeBg)
-                                            .statusBarsPadding()
+                                            .height(60.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        // Elevated Omnibox Pill
                                         Row(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(pillBg)
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (isIncognito) accent.copy(alpha = 0.35f) else ext.borderSubtle,
+                                                    shape = RoundedCornerShape(22.dp)
+                                                )
+                                                .clickable(enabled = barsVisible) {
+                                                    haptics.tap()
+                                                    omniboxInput = if (isHome) "" else activeUrl
+                                                    omniboxFocused = true
+                                                    viewModel.querySuggestions(omniboxInput)
+                                                }
+                                                .padding(horizontal = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            // Elevated Omnibox Pill
-                                            Row(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(44.dp)
-                                                    .clip(RoundedCornerShape(22.dp))
-                                                    .background(pillBg)
-                                                    .border(
-                                                        width = 1.dp,
-                                                        color = if (isIncognito) accent.copy(alpha = 0.35f) else ext.borderSubtle,
-                                                        shape = RoundedCornerShape(22.dp)
-                                                    )
-                                                    .clickable {
-                                                        haptics.tap()
-                                                        omniboxInput = if (isHome) "" else activeUrl
-                                                        omniboxFocused = true
-                                                        viewModel.querySuggestions(omniboxInput)
-                                                    }
-                                                    .padding(horizontal = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = when {
-                                                        isIncognito -> Icons.Rounded.VisibilityOff
-                                                        siteAdBlockEnabled -> Icons.Rounded.Shield
-                                                        SmartUrlUtils.isSecure(activeUrl) -> Icons.Rounded.Lock
-                                                        else -> Icons.Rounded.Search
-                                                    },
-                                                    contentDescription = null,
-                                                    tint = if (siteAdBlockEnabled || isIncognito) accent else chromeInk.copy(alpha = 0.65f),
-                                                    modifier = Modifier.size(17.dp)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
+                                            Icon(
+                                                imageVector = when {
+                                                    isIncognito -> Icons.Rounded.VisibilityOff
+                                                    siteAdBlockEnabled -> Icons.Rounded.Shield
+                                                    SmartUrlUtils.isSecure(activeUrl) -> Icons.Rounded.Lock
+                                                    else -> Icons.Rounded.Search
+                                                },
+                                                contentDescription = null,
+                                                tint = if (siteAdBlockEnabled || isIncognito) accent else chromeInk.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = if (isHome) "Search Google or type URL"
+                                                else SmartUrlUtils.extractDisplayUrl(activeUrl).ifBlank { activeUrl },
+                                                color = if (isHome) chromeInk.copy(alpha = 0.56f) else chromeInk,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (isHome) FontWeight.Normal else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if ((activeTab?.blockedCount ?: 0) > 0 && siteAdBlockEnabled) {
                                                 Text(
-                                                    text = if (isHome) "Search Google or type URL"
-                                                    else SmartUrlUtils.extractDisplayUrl(activeUrl).ifBlank { activeUrl },
-                                                    color = if (isHome) chromeInk.copy(alpha = 0.56f) else chromeInk,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = if (isHome) FontWeight.Normal else FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
+                                                    "${activeTab?.blockedCount}",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = accent,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(accent.copy(alpha = 0.14f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
-                                                if ((activeTab?.blockedCount ?: 0) > 0 && siteAdBlockEnabled) {
-                                                    Text(
-                                                        "${activeTab?.blockedCount}",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = accent,
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .background(accent.copy(alpha = 0.14f))
-                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
-                                                    Spacer(Modifier.width(2.dp))
-                                                }
-                                                if (!isHome) {
-                                                    IconButton(
-                                                        onClick = {
-                                                            if (isBookmarked) haptics.tap() else haptics.confirm()
-                                                            viewModel.toggleBookmarkForActiveTab()
-                                                        },
-                                                        modifier = Modifier.size(30.dp)
-                                                    ) {
-                                                        Icon(
-                                                            if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                            contentDescription = "Bookmark",
-                                                            tint = if (isBookmarked) Color(0xFFF59E0B) else chromeInk.copy(alpha = 0.65f),
-                                                            modifier = Modifier.size(19.dp)
-                                                        )
-                                                    }
-                                                    IconButton(
-                                                        onClick = {
-                                                            haptics.tap()
-                                                            viewModel.reloadOrStop()
-                                                        },
-                                                        modifier = Modifier.size(30.dp)
-                                                    ) {
-                                                        Icon(
-                                                            if (activeTab?.isLoading == true) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                                                            contentDescription = "Reload",
-                                                            tint = chromeInk.copy(alpha = 0.72f),
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
+                                                Spacer(Modifier.width(2.dp))
                                             }
-                                        }
-
-                                        // Thin 2.dp animated loading progress bar integrated along omnibox edge
-                                        if (activeTab?.isLoading == true) {
-                                            val animProg by animateFloatAsState(
-                                                targetValue = (activeTab.progress / 100f).coerceIn(0.05f, 1f),
-                                                animationSpec = RonnyMotion.weightedFloat(),
-                                                label = "load_bar"
-                                            )
-                                            LinearProgressIndicator(
-                                                progress = { animProg },
-                                                color = accent,
-                                                trackColor = Color.Transparent,
-                                                modifier = Modifier.fillMaxWidth().height(2.dp)
-                                            )
-                                        }
-
-                                        // Find in Page slide-down bar
-                                        AnimatedVisibility(visible = findState.active) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.FindInPage, null, tint = accent, modifier = Modifier.size(18.dp))
-                                                BasicTextField(
-                                                    value = findState.query,
-                                                    onValueChange = { viewModel.updateFindQuery(it) },
-                                                    singleLine = true,
-                                                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
-                                                    cursorBrush = SolidColor(accent),
-                                                    decorationBox = { inner ->
-                                                        if (findState.query.isEmpty()) {
-                                                            Text("Find in page...", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-                                                        }
-                                                        inner()
+                                            if (!isHome) {
+                                                IconButton(
+                                                    onClick = {
+                                                        if (isBookmarked) haptics.tap() else haptics.confirm()
+                                                        viewModel.toggleBookmarkForActiveTab()
                                                     },
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                if (findState.query.isNotEmpty()) {
-                                                    Text(
-                                                        "${findState.activeMatchIndex}/${findState.totalMatches}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                        contentDescription = "Bookmark",
+                                                        tint = if (isBookmarked) Color(0xFFF59E0B) else chromeInk.copy(alpha = 0.65f),
+                                                        modifier = Modifier.size(19.dp)
                                                     )
                                                 }
-                                                IconButton(onClick = { haptics.tick(); viewModel.findNext(false) }, modifier = Modifier.size(30.dp)) {
-                                                    Icon(Icons.Rounded.KeyboardArrowUp, "Previous", tint = MaterialTheme.colorScheme.onSurface)
-                                                }
-                                                IconButton(onClick = { haptics.tick(); viewModel.findNext(true) }, modifier = Modifier.size(30.dp)) {
-                                                    Icon(Icons.Rounded.KeyboardArrowDown, "Next", tint = MaterialTheme.colorScheme.onSurface)
-                                                }
-                                                IconButton(onClick = { haptics.tap(); viewModel.toggleFindInPage(false) }, modifier = Modifier.size(30.dp)) {
-                                                    Icon(Icons.Rounded.Close, "Close", tint = MaterialTheme.colorScheme.onSurface)
+                                                IconButton(
+                                                    onClick = {
+                                                        haptics.tap()
+                                                        viewModel.reloadOrStop()
+                                                    },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        if (activeTab?.isLoading == true) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                                                        contentDescription = "Reload",
+                                                        tint = chromeInk.copy(alpha = 0.72f),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                // Main Content: Minimal Home Page OR Live WebView (NO floating video pill!)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .then(if (isHome && !isTablet) Modifier.statusBarsPadding() else Modifier)
-                                ) {
-                                    AnimatedContent(
-                                        targetState = Triple(activeTab?.id.orEmpty(), isHome, isIncognito),
-                                        transitionSpec = {
-                                            (fadeIn(RonnyMotion.ScreenFade) +
-                                                scaleIn(initialScale = 0.985f, animationSpec = RonnyMotion.weightedFloat())) togetherWith
-                                                fadeOut(RonnyMotion.ScreenFade)
-                                        },
-                                        label = "browser_content"
-                                    ) { (tabId, home, incognito) ->
-                                        if (home || tabId.isBlank()) {
-                                            HomePage(
-                                                isIncognito = incognito,
-                                                speedDial = speedDial,
-                                                onFocusSearch = {
-                                                    haptics.tap()
-                                                    omniboxInput = ""
-                                                    omniboxFocused = true
+                                    // Thin 2.dp animated loading progress bar integrated along omnibox edge
+                                    if (activeTab?.isLoading == true) {
+                                        val animProg by animateFloatAsState(
+                                            targetValue = (activeTab?.progress?.div(100f) ?: 0.05f).coerceIn(0.05f, 1f),
+                                            animationSpec = RonnyMotion.weightedFloat(),
+                                            label = "load_bar"
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { animProg },
+                                            color = accent,
+                                            trackColor = Color.Transparent,
+                                            modifier = Modifier.fillMaxWidth().height(2.dp)
+                                        )
+                                    }
+
+                                    // Find in Page slide-down bar
+                                    AnimatedVisibility(visible = findState.active) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.FindInPage, null, tint = accent, modifier = Modifier.size(18.dp))
+                                            BasicTextField(
+                                                value = findState.query,
+                                                onValueChange = { viewModel.updateFindQuery(it) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
+                                                cursorBrush = SolidColor(accent),
+                                                decorationBox = { inner ->
+                                                    if (findState.query.isEmpty()) {
+                                                        Text("Find in page...", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                                                    }
+                                                    inner()
                                                 },
-                                                onOpenUrl = {
-                                                    haptics.tap()
-                                                    viewModel.navigate(it)
-                                                },
-                                                onSaveBookmark = { id, t, u, f, p ->
-                                                    haptics.confirm()
-                                                    viewModel.saveBookmark(id, t, u, f, p)
-                                                },
-                                                onDeleteBookmark = { viewModel.deleteBookmark(it) }
+                                                modifier = Modifier.weight(1f)
                                             )
-                                        } else {
-                                            WebViewContainerWithRefresh(
-                                                tabId = tabId,
-                                                isLoading = activeTab?.isLoading == true,
-                                                accentArgb = accent.toArgb(),
-                                                surfaceArgb = MaterialTheme.colorScheme.surfaceContainer.toArgb(),
-                                                viewModel = viewModel
-                                            )
+                                            if (findState.query.isNotEmpty()) {
+                                                Text(
+                                                    "${findState.activeMatchIndex}/${findState.totalMatches}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(onClick = { haptics.tick(); viewModel.findNext(false) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.KeyboardArrowUp, "Previous", tint = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                            IconButton(onClick = { haptics.tick(); viewModel.findNext(true) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.KeyboardArrowDown, "Next", tint = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                            IconButton(onClick = { haptics.tap(); viewModel.toggleFindInPage(false) }, modifier = Modifier.size(30.dp)) {
+                                                Icon(Icons.Rounded.Close, "Close", tint = MaterialTheme.colorScheme.onSurface)
+                                            }
                                         }
                                     }
                                 }
                             }
 
-                            // Exact 5-Button Bottom Navigation Bar (NO Download button, NO 3-dot icon!)
-                            // Phones (< 600dp): full-width bottom bar. Tablets (>= 600dp): floating centered pill dock (maxWidth 520dp).
-                            // Supports smooth finger-tracking horizontal swipe to switch between open tabs with ImpactSpring snap.
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = barsVisible,
-                                enter = slideInVertically(
-                                    initialOffsetY = { it },
-                                    animationSpec = RonnyMotion.weightedIntOffset()
-                                ) + fadeIn(RonnyMotion.ScreenFade),
-                                exit = slideOutVertically(
-                                    targetOffsetY = { it },
-                                    animationSpec = RonnyMotion.weightedIntOffset()
-                                ) + fadeOut(RonnyMotion.ScreenFade),
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            ) {
-                                val swipeOffset = remember { Animatable(0f) }
-                                var detentFiredDir by remember { mutableStateOf(0) }
-                                val navBg = chromeBg.copy(alpha = 0.96f)
-                                val swipeThreshold = 96f
+                            // Exact 5-Button Bottom Navigation Bar (GPU graphicsLayer only — zero relayout!)
+                            val swipeOffset = remember { Animatable(0f) }
+                            var detentFiredDir by remember { mutableStateOf(0) }
+                            val navBg = chromeBg.copy(alpha = 0.96f)
+                            val swipeThreshold = 96f
 
-                                val dockModifier = if (isTablet) {
-                                    Modifier
-                                        .navigationBarsPadding()
-                                        .padding(bottom = 14.dp, start = 16.dp, end = 16.dp)
-                                        .widthIn(max = 520.dp)
-                                        .fillMaxWidth()
-                                } else {
-                                    Modifier.fillMaxWidth()
-                                }
+                            val dockModifier = if (isTablet) {
+                                Modifier
+                                    .navigationBarsPadding()
+                                    .padding(bottom = 14.dp, start = 16.dp, end = 16.dp)
+                                    .widthIn(max = 520.dp)
+                                    .fillMaxWidth()
+                            } else {
+                                Modifier.fillMaxWidth()
+                            }
 
-                                Surface(
-                                    color = navBg,
-                                    shape = if (isTablet) RoundedCornerShape(32.dp) else RoundedCornerShape(0.dp),
-                                    shadowElevation = if (isTablet) 10.dp else 0.dp,
-                                    modifier = dockModifier
-                                        .border(
-                                            width = if (isTablet) 1.dp else 0.5.dp,
-                                            color = ext.borderSubtle,
-                                            shape = if (isTablet) RoundedCornerShape(32.dp) else RoundedCornerShape(0.dp)
-                                        )
-                                        .then(if (!isTablet) Modifier.navigationBarsPadding() else Modifier)
-                                        .pointerInput(tabs.size) {
-                                            detectHorizontalDragGestures(
-                                                onDragStart = { detentFiredDir = 0 },
-                                                onHorizontalDrag = { _, dragAmount ->
-                                                    val next = (swipeOffset.value + dragAmount * 0.65f).coerceIn(-130f, 130f)
-                                                    scope.launch { swipeOffset.snapTo(next) }
-                                                    val crossed = when {
-                                                        next > swipeThreshold -> -1
-                                                        next < -swipeThreshold -> 1
-                                                        else -> 0
-                                                    }
-                                                    if (crossed != 0 && crossed != detentFiredDir) {
-                                                        detentFiredDir = crossed
-                                                        haptics.tick()
-                                                    } else if (crossed == 0) {
-                                                        detentFiredDir = 0
-                                                    }
-                                                },
-                                                onDragCancel = {
-                                                    scope.launch { swipeOffset.animateTo(0f, RonnyMotion.impactFloat()) }
-                                                },
-                                                onDragEnd = {
-                                                    val offset = swipeOffset.value
-                                                    if (offset > swipeThreshold) {
-                                                        viewModel.switchAdjacentTab(-1)
-                                                    } else if (offset < -swipeThreshold) {
-                                                        viewModel.switchAdjacentTab(1)
-                                                    }
-                                                    scope.launch { swipeOffset.animateTo(0f, RonnyMotion.impactFloat()) }
+                            Surface(
+                                color = navBg,
+                                shape = if (isTablet) RoundedCornerShape(32.dp) else RoundedCornerShape(0.dp),
+                                shadowElevation = if (isTablet) 10.dp else 0.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .graphicsLayer {
+                                        translationY = (1f - barReveal) * bottomHidePx
+                                        alpha = barReveal.coerceIn(0f, 1f)
+                                    }
+                                    .then(dockModifier)
+                                    .border(
+                                        width = if (isTablet) 1.dp else 0.5.dp,
+                                        color = ext.borderSubtle,
+                                        shape = if (isTablet) RoundedCornerShape(32.dp) else RoundedCornerShape(0.dp)
+                                    )
+                                    .then(if (!isTablet) Modifier.navigationBarsPadding() else Modifier)
+                                    .pointerInput(tabs.size, barsVisible) {
+                                        if (!barsVisible) return@pointerInput
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { detentFiredDir = 0 },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                val next = (swipeOffset.value + dragAmount * 0.65f).coerceIn(-130f, 130f)
+                                                scope.launch { swipeOffset.snapTo(next) }
+                                                val crossed = when {
+                                                    next > swipeThreshold -> -1
+                                                    next < -swipeThreshold -> 1
+                                                    else -> 0
                                                 }
-                                            )
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(64.dp)
-                                            .graphicsLayer { translationX = swipeOffset.value }
-                                            .padding(horizontal = if (isTablet) 18.dp else 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceAround,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        // 1. Back (<)
-                                        val canBack = activeTab?.canGoBack == true || !isHome
-                                        IconButton(
-                                            onClick = {
-                                                haptics.tap()
-                                                viewModel.goBack()
+                                                if (crossed != 0 && crossed != detentFiredDir) {
+                                                    detentFiredDir = crossed
+                                                    haptics.tick()
+                                                } else if (crossed == 0) {
+                                                    detentFiredDir = 0
+                                                }
                                             },
-                                            enabled = canBack
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = "Back",
-                                                tint = if (canBack) chromeInk else chromeInk.copy(alpha = 0.30f)
-                                            )
-                                        }
-
-                                        // 2. Forward (>)
-                                        val canFwd = activeTab?.canGoForward == true
-                                        IconButton(
-                                            onClick = {
-                                                haptics.tap()
-                                                viewModel.goForward()
+                                            onDragCancel = {
+                                                scope.launch { swipeOffset.animateTo(0f, RonnyMotion.impactFloat()) }
                                             },
-                                            enabled = canFwd
-                                        ) {
-                                            Icon(
-                                                Icons.AutoMirrored.Rounded.ArrowForward,
-                                                contentDescription = "Forward",
-                                                tint = if (canFwd) chromeInk else chromeInk.copy(alpha = 0.30f)
-                                            )
-                                        }
-
-                                        // 3. Center Hero Ronny Button (R) with animated circular download progress ring + media-detected dot!
-                                        RonnyHeroButton(
-                                            activeDownloadCount = downloadAgg.activeCount,
-                                            downloadProgress = downloadAgg.averageProgress,
-                                            hasDetectedMedia = hasDetectedMedia,
-                                            accent = accent,
-                                            onAccent = onAccent,
-                                            onClick = {
-                                                haptics.tap()
-                                                ronnySheetOpen = true
-                                            }
-                                        )
-
-                                        // 4. Home
-                                        IconButton(
-                                            onClick = {
-                                                haptics.tap()
-                                                viewModel.goHome()
-                                            }
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Home,
-                                                contentDescription = "Home",
-                                                tint = if (isHome) accent else chromeInk
-                                            )
-                                        }
-
-                                        // 5. Tabs count badge
-                                        TabsBadgeButton(
-                                            count = tabs.size,
-                                            ink = chromeInk,
-                                            accent = accent,
-                                            onClick = {
-                                                haptics.tap()
-                                                currentScreen = AppOverlayScreen.TABS
+                                            onDragEnd = {
+                                                val offset = swipeOffset.value
+                                                if (offset > swipeThreshold) {
+                                                    viewModel.switchAdjacentTab(-1)
+                                                } else if (offset < -swipeThreshold) {
+                                                    viewModel.switchAdjacentTab(1)
+                                                }
+                                                scope.launch { swipeOffset.animateTo(0f, RonnyMotion.impactFloat()) }
                                             }
                                         )
                                     }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                        .graphicsLayer { translationX = swipeOffset.value }
+                                        .padding(horizontal = if (isTablet) 18.dp else 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceAround,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // 1. Back (<)
+                                    val canBack = activeTab?.canGoBack == true || !isHome
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            viewModel.goBack()
+                                        },
+                                        enabled = canBack && barsVisible
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Back",
+                                            tint = if (canBack) chromeInk else chromeInk.copy(alpha = 0.30f)
+                                        )
+                                    }
+
+                                    // 2. Forward (>)
+                                    val canFwd = activeTab?.canGoForward == true
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            viewModel.goForward()
+                                        },
+                                        enabled = canFwd && barsVisible
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowForward,
+                                            contentDescription = "Forward",
+                                            tint = if (canFwd) chromeInk else chromeInk.copy(alpha = 0.30f)
+                                        )
+                                    }
+
+                                    // 3. Center Hero Ronny Button (R)
+                                    RonnyHeroButton(
+                                        activeDownloadCount = downloadAgg.activeCount,
+                                        downloadProgress = downloadAgg.averageProgress,
+                                        hasDetectedMedia = hasDetectedMedia,
+                                        accent = accent,
+                                        onAccent = onAccent,
+                                        onClick = {
+                                            if (barsVisible) {
+                                                haptics.tap()
+                                                ronnySheetOpen = true
+                                            }
+                                        }
+                                    )
+
+                                    // 4. Home
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            viewModel.goHome()
+                                        },
+                                        enabled = barsVisible
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Home,
+                                            contentDescription = "Home",
+                                            tint = if (isHome) accent else chromeInk
+                                        )
+                                    }
+
+                                    // 5. Tabs count badge
+                                    TabsBadgeButton(
+                                        count = tabs.size,
+                                        ink = chromeInk,
+                                        accent = accent,
+                                        onClick = {
+                                            if (barsVisible) {
+                                                haptics.tap()
+                                                currentScreen = AppOverlayScreen.TABS
+                                            }
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -784,7 +822,7 @@ fun BrowserScreen(
             )
         }
 
-        // Fullscreen HTML5 Video Gesture Overlay
+        // Unified Aloha-Style Fullscreen HTML5 Video Player Overlay (NO double controls!)
         fullscreenView?.let { customView ->
             val firstMedia = nonDrmMedia.firstOrNull()
             val matchingDl = remember(allDownloads, firstMedia?.url) {
@@ -792,26 +830,32 @@ fun BrowserScreen(
             }
             WebFullscreenOverlay(
                 customView = customView,
+                title = activeTab?.title.orEmpty(),
                 seekIntervalSeconds = settings.seekIntervalSeconds,
                 accentColor = accent,
-                hasDownloadableMedia = nonDrmMedia.isNotEmpty(),
+                hasDownloadableMedia = !isDownloadBlockedSite && nonDrmMedia.isNotEmpty(),
                 isDownloadingCurrent = matchingDl?.downloadStatus == DownloadStatus.DOWNLOADING ||
                     matchingDl?.downloadStatus == DownloadStatus.QUEUED ||
                     matchingDl?.downloadStatus == DownloadStatus.MERGING,
                 isSavedCurrent = matchingDl?.downloadStatus == DownloadStatus.COMPLETED,
                 onJsSeek = { delta -> viewModel.seekFullscreenWebVideo(delta) },
-                onQueryProgress = { cb -> viewModel.queryFullscreenVideoProgress(cb) },
+                onJsSeekToMs = { targetMs -> viewModel.seekToMsFullscreenWebVideo(targetMs) },
+                onTogglePlayPause = { cb -> viewModel.togglePlayPauseFullscreenWebVideo(cb) },
+                onSetPlaybackSpeed = { rate -> viewModel.setFullscreenWebVideoSpeed(rate) },
+                onSetObjectFit = { fit -> viewModel.setFullscreenWebVideoObjectFit(fit) },
+                onQueryState = { cb -> viewModel.queryFullscreenVideoState(cb) },
                 onOpenDownloadSheet = { mediaSheetOpen = true },
                 onExitFullscreen = { viewModel.exitFullscreenCustomView() }
             )
         }
     }
 
-    // Ronny Button (R) Control Center Modal Bottom Sheet
+    // Ronny Button (R) Control Center Modal Bottom Sheet (Translucent Scrim — never solid black!)
     if (ronnySheetOpen) {
         ModalBottomSheet(
             onDismissRequest = { ronnySheetOpen = false },
             sheetMaxWidth = 480.dp,
+            scrimColor = sheetScrim,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
@@ -1047,6 +1091,7 @@ fun BrowserScreen(
         ModalBottomSheet(
             onDismissRequest = { quickThemeSheetOpen = false },
             sheetMaxWidth = 480.dp,
+            scrimColor = sheetScrim,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
@@ -1154,12 +1199,13 @@ fun BrowserScreen(
         )
     }
 
-    if (showBookmarkEditor && activeTab != null && !isHome) {
-        val existing = bookmarks.firstOrNull { it.url == activeTab.url }
+    val currentTabForBookmark = activeTab
+    if (showBookmarkEditor && currentTabForBookmark != null && !isHome) {
+        val existing = bookmarks.firstOrNull { it.url == currentTabForBookmark.url }
         BookmarkEditDialog(
             initial = existing ?: BookmarkEntity(
-                title = activeTab.title,
-                url = activeTab.url,
+                title = currentTabForBookmark.title,
+                url = currentTabForBookmark.url,
                 folder = "Favorites",
                 isSpeedDial = false
             ),

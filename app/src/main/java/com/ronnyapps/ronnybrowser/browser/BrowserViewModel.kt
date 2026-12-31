@@ -485,12 +485,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 fullscreenCallback?.onCustomViewHidden()
                 fullscreenCallback = callback
                 _fullscreenCustomView.value = view
+                webViews[_activeTabId.value]?.evaluateJavascript(
+                    MediaSnifferScript.setFullscreenControlsSuppressedJs(true),
+                    null
+                )
             }
 
             override fun onHideCustomView() {
+                webViews[_activeTabId.value]?.evaluateJavascript(
+                    MediaSnifferScript.setFullscreenControlsSuppressedJs(false),
+                    null
+                )
                 _fullscreenCustomView.value = null
                 fullscreenCallback?.onCustomViewHidden()
                 fullscreenCallback = null
+                resetActiveWebViewViewport()
             }
         }
     }
@@ -503,9 +512,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         @JavascriptInterface
         fun onRequestDownload(payloadJson: String) {
+            val tabSnapshot = _tabs.value.firstOrNull { it.id == tabId }
+            if (MediaSniffer.isDownloadBlockedUrl(tabSnapshot?.url)) return
             handleMediaPayload(tabId, payloadJson, openSheetAfter = true)
             mainHandler.post {
-                if (_activeTabId.value == tabId) {
+                if (_activeTabId.value == tabId && !MediaSniffer.isDownloadBlockedUrl(getActiveTab()?.url)) {
                     _openDownloadSheetTick.value += 1
                 }
             }
@@ -533,6 +544,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val drm = obj.optBoolean("drm", false)
 
                 val tabSnapshot = _tabs.value.firstOrNull { it.id == tabId } ?: return
+                if (MediaSniffer.isDownloadBlockedUrl(tabSnapshot.url)) return
                 val ua = if (tabSnapshot.isDesktopMode) desktopUserAgent else defaultMobileUa
                 val mimeHint = if (kindHint == "audio") "audio/mpeg" else "video/mp4"
                 val candidate = MediaSniffer.buildCandidate(
@@ -567,6 +579,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         mainHandler.post {
             updateTab(tabId) { tab ->
+                if (MediaSniffer.isDownloadBlockedUrl(tab.url)) return@updateTab tab
                 val merged = (tab.detectedMedia + candidate).distinctBy { MediaSniffer.canonicalKey(it.url) }
                 val sorted = merged.sortedWith(
                     compareByDescending<DetectedMedia> { it.kind == MediaKind.HLS }
@@ -587,23 +600,85 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         webViews[_activeTabId.value]?.evaluateJavascript(MediaSnifferScript.seekActiveVideoJs(deltaSeconds), null)
     }
 
-    fun queryFullscreenVideoProgress(onResult: (currentMs: Long, durationMs: Long) -> Unit) {
+    fun seekToMsFullscreenWebVideo(targetMs: Long) {
+        webViews[_activeTabId.value]?.evaluateJavascript(MediaSnifferScript.seekToMsActiveVideoJs(targetMs), null)
+    }
+
+    fun togglePlayPauseFullscreenWebVideo(onState: ((isPlaying: Boolean) -> Unit)? = null) {
         val wv = webViews[_activeTabId.value] ?: return
-        wv.evaluateJavascript(MediaSnifferScript.queryActiveVideoProgressJs()) { raw ->
+        wv.evaluateJavascript(MediaSnifferScript.TOGGLE_PLAY_PAUSE_VIDEO_JS) { raw ->
+            val state = raw?.trim('"').orEmpty()
+            if (state == "playing") onState?.invoke(true)
+            else if (state == "paused") onState?.invoke(false)
+        }
+    }
+
+    fun setFullscreenWebVideoSpeed(speed: Float) {
+        webViews[_activeTabId.value]?.evaluateJavascript(MediaSnifferScript.setActiveVideoSpeedJs(speed), null)
+    }
+
+    fun setFullscreenWebVideoObjectFit(fit: String) {
+        webViews[_activeTabId.value]?.evaluateJavascript(MediaSnifferScript.setActiveVideoObjectFitJs(fit), null)
+    }
+
+    fun queryFullscreenVideoState(
+        onResult: (currentMs: Long, durationMs: Long, isPlaying: Boolean, playbackRate: Float) -> Unit
+    ) {
+        val wv = webViews[_activeTabId.value] ?: return
+        wv.evaluateJavascript(MediaSnifferScript.queryActiveVideoStateJs()) { raw ->
             val cleaned = raw?.trim('"').orEmpty()
             val parts = cleaned.split('|')
-            if (parts.size == 2) {
+            if (parts.size >= 4) {
                 val cur = parts[0].toLongOrNull() ?: 0L
                 val dur = parts[1].toLongOrNull() ?: 0L
-                onResult(cur, dur)
+                val playing = parts[2] != "1"
+                val rate = parts[3].toFloatOrNull() ?: 1.0f
+                onResult(cur, dur, playing, rate)
             }
         }
     }
 
+    fun resetActiveWebViewViewport() {
+        val tabId = _activeTabId.value
+        val wv = webViews[tabId] ?: return
+        val performReset = {
+            if (webViews[tabId] === wv && _fullscreenCustomView.value == null) {
+                wv.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                wv.settings.useWideViewPort = true
+                wv.settings.loadWithOverviewMode = true
+                wv.requestLayout()
+                wv.evaluateJavascript(MediaSnifferScript.RESET_VIEWPORT_ZOOM_JS, null)
+                @Suppress("DEPRECATION")
+                val density = app.resources.displayMetrics.density
+                @Suppress("DEPRECATION")
+                if (wv.scale > density * 1.08f) {
+                    var safety = 0
+                    while (wv.canZoomOut() && safety < 6) {
+                        wv.zoomOut()
+                        safety++
+                        @Suppress("DEPRECATION")
+                        if (wv.scale <= density * 1.05f) break
+                    }
+                }
+            }
+        }
+        mainHandler.post(performReset)
+        mainHandler.postDelayed(performReset, 100L)
+        mainHandler.postDelayed(performReset, 280L)
+    }
+
     fun exitFullscreenCustomView() {
+        webViews[_activeTabId.value]?.evaluateJavascript(
+            MediaSnifferScript.setFullscreenControlsSuppressedJs(false),
+            null
+        )
         _fullscreenCustomView.value = null
         fullscreenCallback?.onCustomViewHidden()
         fullscreenCallback = null
+        resetActiveWebViewViewport()
     }
 
     fun navigate(rawInput: String, tabId: String = _activeTabId.value) {
@@ -960,7 +1035,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun applyForceDarkToWebView(wv: WebView, s: BrowserSettings) {
-        val wantDark = s.forceDarkWebpages && s.themeId.isDark
+        val wantDark = s.forceDarkWebpages
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, wantDark)
         } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
@@ -973,14 +1048,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun applyForceDarkCssIfNeeded(wv: WebView, s: BrowserSettings) {
-        val wantDark = s.forceDarkWebpages && s.themeId.isDark
-        val hasNative = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
-        if (!hasNative) {
-            wv.evaluateJavascript(
-                if (wantDark) MediaSnifferScript.FORCE_DARK_CSS_JS else MediaSnifferScript.REMOVE_FORCE_DARK_CSS_JS,
-                null
-            )
-        }
+        val wantDark = s.forceDarkWebpages
+        wv.evaluateJavascript(
+            if (wantDark) MediaSnifferScript.FORCE_DARK_CSS_JS else MediaSnifferScript.REMOVE_FORCE_DARK_CSS_JS,
+            null
+        )
     }
 
     override fun onCleared() {

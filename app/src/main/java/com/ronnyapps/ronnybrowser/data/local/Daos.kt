@@ -155,9 +155,33 @@ interface DownloadDao {
         now: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE downloads SET thumbnailPath = :thumbnailPath, updatedAt = :now WHERE id = :id")
+    suspend fun updateThumbnail(id: String, thumbnailPath: String?, now: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
 
     @Query("DELETE FROM downloads WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
+}
+
+@Dao
+interface VideoMarkerDao {
+    @Query("SELECT * FROM video_markers WHERE videoId = :videoId ORDER BY timestampMs ASC, id ASC")
+    fun observeForVideo(videoId: String): Flow<List<VideoMarkerEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(marker: VideoMarkerEntity): Long
+
+    @Update
+    suspend fun update(marker: VideoMarkerEntity)
+
+    @Delete
+    suspend fun delete(marker: VideoMarkerEntity)
+
+    @Query("DELETE FROM video_markers WHERE videoId = :videoId")
+    suspend fun deleteForVideo(videoId: String)
+
+    @Query("DELETE FROM video_markers WHERE videoId IN (:videoIds)")
+    suspend fun deleteForVideos(videoIds: List<String>)
 }

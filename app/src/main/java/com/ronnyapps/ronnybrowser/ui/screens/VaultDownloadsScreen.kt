@@ -1,5 +1,6 @@
 package com.ronnyapps.ronnybrowser.ui.screens
 
+import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -8,6 +9,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -58,9 +61,12 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,13 +77,18 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,6 +98,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +120,7 @@ import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
 import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -126,6 +139,8 @@ private const val FOLDER_FILTER_PUBLIC = -99L
 @Composable
 fun VaultDownloadsScreen(
     showPublicDownloadsInMenus: Boolean,
+    showThumbnails: Boolean = false,
+    onToggleShowThumbnails: () -> Unit = {},
     initialTabQueue: Boolean = false,
     currentPageMedia: DetectedMedia? = null,
     currentPageMediaCount: Int = 0,
@@ -138,6 +153,9 @@ fun VaultDownloadsScreen(
     val ext = LocalRonnyColors.current
     val haptics = LocalRonnyHaptics.current
     val scope = rememberCoroutineScope()
+    val sheetScrim = remember(ext.isDark) {
+        Color.Black.copy(alpha = if (ext.isDark) 0.45f else 0.32f)
+    }
 
     val completed by app.downloadEngine.completedDownloads.collectAsState()
     val queue by app.downloadEngine.queuedDownloads.collectAsState()
@@ -158,6 +176,7 @@ fun VaultDownloadsScreen(
     var folderToDelete by remember { mutableStateOf<VaultFolderEntity?>(null) }
     var itemToRename by remember { mutableStateOf<DownloadEntity?>(null) }
     var moveSheetItems by remember { mutableStateOf<List<DownloadEntity>?>(null) }
+    var thumbnailPickerItem by remember { mutableStateOf<DownloadEntity?>(null) }
     var publicItems by remember { mutableStateOf<List<PublicDownloadItem>>(emptyList()) }
     var vaultUsageBytes by remember { mutableStateOf(0L) }
 
@@ -259,6 +278,17 @@ fun VaultDownloadsScreen(
                         "${completed.size} offline files • ${FormatUtils.formatBytes(vaultUsageBytes)} hidden",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                // Quick Eye-Icon Toggle for Vault Thumbnails (OFF by default for privacy)
+                IconButton(onClick = {
+                    haptics.tap()
+                    onToggleShowThumbnails()
+                }) {
+                    Icon(
+                        if (showThumbnails) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        contentDescription = if (showThumbnails) "Hide Thumbnails" else "Show Thumbnails",
+                        tint = if (showThumbnails) ext.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = { searchActive = !searchActive; if (!searchActive) searchQuery = "" }) {
@@ -557,8 +587,13 @@ fun VaultDownloadsScreen(
                                 ) {
                                     items(filteredCompleted, key = { it.id }) { item ->
                                         val isSelected = item.id in selectedIds
+                                        val folderName = remember(folders, item.folderId) {
+                                            folders.firstOrNull { it.id == item.folderId }?.name ?: "Unfiled"
+                                        }
                                         VaultVideoCard(
                                             item = item,
+                                            folderName = folderName,
+                                            showThumbnails = showThumbnails,
                                             selected = isSelected,
                                             accent = ext.accentPrimary,
                                             onClick = {
@@ -566,7 +601,13 @@ fun VaultDownloadsScreen(
                                                 if (multiSelectActive) {
                                                     selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                                 } else {
-                                                    PlayerActivity.launch(context, item.localPath, item.title, isLocal = true)
+                                                    PlayerActivity.launch(
+                                                        context = context,
+                                                        url = item.localPath,
+                                                        title = item.title,
+                                                        isLocal = true,
+                                                        videoId = item.id
+                                                    )
                                                 }
                                             },
                                             onLongClick = {
@@ -574,6 +615,7 @@ fun VaultDownloadsScreen(
                                                 selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                             },
                                             onRename = { itemToRename = item },
+                                            onSetCustomThumbnail = { thumbnailPickerItem = item },
                                             onMove = { moveSheetItems = listOf(item) },
                                             onExportPublic = {
                                                 scope.launch {
@@ -671,6 +713,7 @@ fun VaultDownloadsScreen(
         ModalBottomSheet(
             onDismissRequest = { moveSheetItems = null },
             sheetMaxWidth = 480.dp,
+            scrimColor = sheetScrim,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
@@ -780,17 +823,231 @@ fun VaultDownloadsScreen(
             }
         }
     }
+
+    // Custom Thumbnail Frame Picker Modal Sheet (uses MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+    thumbnailPickerItem?.let { targetItem ->
+        CustomThumbnailPickerSheet(
+            item = targetItem,
+            app = app,
+            scrimColor = sheetScrim,
+            onDismiss = { thumbnailPickerItem = null },
+            onSaved = {
+                haptics.confirm()
+                thumbnailPickerItem = null
+                Toast.makeText(
+                    context,
+                    if (showThumbnails) "Custom thumbnail saved"
+                    else "Custom thumbnail saved (tap eye icon to show)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomThumbnailPickerSheet(
+    item: DownloadEntity,
+    app: RonnyBrowserApp,
+    scrimColor: Color,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit
+) {
+    val ext = LocalRonnyColors.current
+    val haptics = LocalRonnyHaptics.current
+    val scope = rememberCoroutineScope()
+
+    var durationMs by remember(item.id) { mutableLongStateOf(item.durationMs) }
+    var selectedTimeMs by remember(item.id) { mutableLongStateOf((item.durationMs / 4L).coerceAtLeast(0L)) }
+    var sliderFraction by remember(item.id) { mutableFloatStateOf(if (item.durationMs > 0L) 0.25f else 0f) }
+    var previewBitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
+    var loadingFrame by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+
+    LaunchedEffect(item.id) {
+        if (durationMs <= 0L) {
+            durationMs = app.vaultStorage.extractDurationMs(File(item.localPath))
+            if (durationMs > 0L) {
+                selectedTimeMs = (durationMs * sliderFraction).toLong()
+            }
+        }
+    }
+
+    LaunchedEffect(item.id, selectedTimeMs) {
+        loadingFrame = true
+        delay(120L)
+        val bmp = app.vaultStorage.extractFrameAtTime(item.localPath, selectedTimeMs, maxWidth = 640)
+        previewBitmap = bmp
+        loadingFrame = false
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetMaxWidth = 480.dp,
+        scrimColor = scrimColor,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+        ) {
+            Text(
+                "Set Custom Thumbnail",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                item.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(14.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0A0C12))
+                    .border(1.dp, ext.borderSubtle, RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = previewBitmap
+                if (bmp != null && !bmp.isRecycled) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Selected video frame",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (!loadingFrame) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Could not decode frame at this timestamp",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (loadingFrame) {
+                    CircularProgressIndicator(
+                        color = ext.accentPrimary,
+                        strokeWidth = 2.4.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Text(
+                    "${FormatUtils.formatDuration(selectedTimeMs)} / ${FormatUtils.formatDuration(durationMs)}",
+                    color = Color(0xFFF8FAFC),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xBF000000))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Slider(
+                value = sliderFraction,
+                enabled = durationMs > 0L,
+                onValueChange = { frac ->
+                    sliderFraction = frac
+                    selectedTimeMs = (frac * durationMs).toLong()
+                },
+                onValueChangeFinished = { haptics.tick() },
+                colors = SliderDefaults.colors(
+                    thumbColor = ext.accentPrimary,
+                    activeTrackColor = ext.accentPrimary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                "Scrub to pick any exact frame. Stored privately inside Vault (.thumbs/.nomedia).",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    enabled = !saving && previewBitmap != null,
+                    onClick = {
+                        saving = true
+                        scope.launch {
+                            val savedPath = app.vaultStorage.saveCustomThumbnail(
+                                downloadId = item.id,
+                                mediaPath = item.localPath,
+                                timeMs = selectedTimeMs,
+                                previousThumbPath = item.thumbnailPath
+                            )
+                            if (savedPath != null) {
+                                withContext(Dispatchers.IO) {
+                                    app.database.downloadDao().updateThumbnail(item.id, savedPath)
+                                }
+                                onSaved()
+                            } else {
+                                saving = false
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.accentPrimary,
+                        contentColor = ext.onAccentPrimary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1.4f).height(48.dp)
+                ) {
+                    if (saving) {
+                        CircularProgressIndicator(
+                            color = ext.onAccentPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Text("Save Frame", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VaultVideoCard(
     item: DownloadEntity,
+    folderName: String,
+    showThumbnails: Boolean,
     selected: Boolean,
     accent: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onRename: () -> Unit,
+    onSetCustomThumbnail: () -> Unit,
     onMove: () -> Unit,
     onExportPublic: () -> Unit,
     onDelete: () -> Unit
@@ -817,40 +1074,57 @@ private fun VaultVideoCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 10f)
-                .background(Color(0xFF0A0C12)),
+                .background(
+                    if (showThumbnails) Color(0xFF0A0C12)
+                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                ),
             contentAlignment = Alignment.Center
         ) {
             val thumb = item.thumbnailPath?.let { File(it) }
-            if (thumb != null && thumb.exists()) {
+            if (showThumbnails && thumb != null && thumb.exists()) {
                 AsyncImage(
                     model = thumb,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Icon(
-                    if (isAudio) Icons.Rounded.Audiotrack else Icons.Rounded.Videocam,
-                    null,
-                    tint = accent.copy(alpha = 0.72f),
-                    modifier = Modifier.size(36.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
                 )
+            } else {
+                // Discreet monochrome file placeholder (thumbnails hidden by default)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        if (isAudio) Icons.Rounded.Audiotrack else Icons.Rounded.Videocam,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(34.dp)
+                    )
+                    if (!showThumbnails && !isAudio) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Preview hidden",
+                            fontSize = 9.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f)
+                        )
+                    }
+                }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
-            )
             Text(
                 item.extension.uppercase(),
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
-                color = badgeInk,
+                color = if (showThumbnails) badgeInk else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(6.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xB3000000))
+                    .background(
+                        if (showThumbnails) Color(0xB3000000)
+                        else MaterialTheme.colorScheme.surfaceContainer
+                    )
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
             if (selected) {
@@ -871,12 +1145,15 @@ private fun VaultVideoCard(
                     FormatUtils.formatDuration(item.durationMs),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = badgeInk,
+                    color = if (showThumbnails) badgeInk else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xB3000000))
+                        .background(
+                            if (showThumbnails) Color(0xB3000000)
+                            else MaterialTheme.colorScheme.surfaceContainer
+                        )
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -898,9 +1175,11 @@ private fun VaultVideoCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    FormatUtils.formatBytes(item.totalBytes),
+                    "${FormatUtils.formatBytes(item.totalBytes)} • $folderName",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Box {
@@ -909,6 +1188,13 @@ private fun VaultVideoCard(
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(text = { Text("Play") }, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) }, onClick = { menuOpen = false; onClick() })
+                    if (!isAudio) {
+                        DropdownMenuItem(
+                            text = { Text("Set Custom Thumbnail") },
+                            leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                            onClick = { menuOpen = false; onSetCustomThumbnail() }
+                        )
+                    }
                     DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuOpen = false; onRename() })
                     DropdownMenuItem(text = { Text("Move to Folder") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null) }, onClick = { menuOpen = false; onMove() })
                     DropdownMenuItem(text = { Text("Export to Public Downloads") }, leadingIcon = { Icon(Icons.Rounded.Upload, null) }, onClick = { menuOpen = false; onExportPublic() })

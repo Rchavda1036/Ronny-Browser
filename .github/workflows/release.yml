@@ -86,13 +86,14 @@ jobs:
             - **[RonnyBrowser-latest.apk](https://github.com/${{ github.repository }}/releases/latest/download/RonnyBrowser-latest.apk)** — always points to the newest signed build (in-place upgrade).
 
             ### What's New
-            - **High-Contrast Metallic Monochrome Icon:** Matte gunmetal-charcoal squircle with brushed silver-titanium bevel rim, architectural metallic **R**, and diagonal orbital ring (adaptive + monochrome + splash + Home + center R button)
-            - **Weighted Motion & Physics Engine (`RonnyMotion`):** Flagship `ImpactSpring` / `WeightedSpring` / `SmoothEase` transitions, GPU-accelerated `ronnyPressScale()`, staggered quick-toggle reveals, and finger-tracking bottom-bar tab swipe
-            - **Subtle Micro-Haptics (`RonnyHaptics`):** Modern `HapticFeedbackConstants` (`SEGMENT_FREQUENT_TICK`, `CONTEXT_CLICK`, `CONFIRM`, `REJECT`) with **Tactile Haptics** toggle in Settings → Appearance (default ON)
-            - **Clean Google SafeSearch Off:** Keeps `safe=off` automatically while hiding Google's `"SafeSearch is locked off..."` notice banner cleanly via CSS + `MutationObserver`
-            - **Zero-Leak Recent Apps Privacy:** `FLAG_SECURE`, Android 13+ `setRecentsScreenshotEnabled(false)`, and instant pure-black lifecycle/focus privacy curtain (toggleable in Settings → Privacy & Security, default ON)
-            - **True Phone & Tablet Adaptive Layout:** Floating centered pill dock (`maxWidth = 520dp`), centered Home search (`640dp`) + 5/6-column Speed Dial, `480dp` tablet popover sheets, 3/4-column Tab Switcher & Vault, `720dp` Settings column, and tablet-scaled video player HUDs
-            - **Core Experience:** 10 curated themes + 8 accents, Media3 `1.11.2` gesture player, inline `<video>` controls, bulletproof `DownloadForegroundService` Private Vault, Public Downloads safety toggle (OFF by default), and 4-digit passcode + biometrics
+            - **Official App Icon & Branding:** Generated crisp adaptive, round, legacy mipmaps (`mdpi`–`xxxhdpi`), splash logo, and Home/Passcode branding directly from the official Monochrome Orbit Globe logo
+            - **Zero Black-Screen Flash & Translucent Scrims:** Removed `ON_PAUSE`/`onWindowFocusChanged` curtain flashes (safe notification shade & volume panel pull-down) using `FLAG_SECURE` + `setRecentsScreenshotEnabled(false)` + true `ON_STOP` overlay, and added translucent scrims (`0.45f` dark / `0.32f` light) + API 31+ `blur(8.dp)` behind bottom sheets
+            - **5-Second Passcode Grace Period:** Quick app switches and notification checks under 5 seconds resume without re-locking
+            - **GPU-Only 120fps Motion:** Replaced layout-bound animations on WebView containers with pure `graphicsLayer` transforms, eliminating scroll/toolbar-collapse jank (`damping=0.74f`, `stiffness=260f`, `340ms` ease)
+            - **Aggressive Smart Force Dark Mode:** Combines `WebSettingsCompat.setAlgorithmicDarkeningAllowed(true)` with luminance-aware CSS inversion + `MutationObserver` (re-inverting images/videos/SVGs/iframes cleanly)
+            - **Unified Video Player & Domain Blocklist:** Zero double inline controls (discreet top-right Download icon + double-tap seek only), full Aloha-style fullscreen overlay suppressing native HTML5 controls, major streaming domain blocklist, and landscape-to-portrait zoom/viewport reset
+            - **Private Vault Thumbnails & Frame Picker:** Thumbnails **OFF by default** (quick eye toggle + Settings toggle), plus **Set Custom Thumbnail** scrubber using `MediaMetadataRetriever.OPTION_CLOSEST_SYNC`
+            - **Video Timestamp Bookmarks & Notes:** Room v2 `VideoMarkerEntity` (lossless migration from v1), **Pin** dialog, **Notes (count)** sheet, progress bar marker dots, and hold-to-read floating tooltip bubbles with haptic ticks
           files: |
             RonnyBrowser-latest.apk
             RonnyBrowser-v1.0.${{ github.run_number }}.apk

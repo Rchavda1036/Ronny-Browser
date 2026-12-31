@@ -12,6 +12,27 @@ object MediaSnifferScript {
             var reportedUrls = {};
             var drmFlagged = false;
 
+            var blockedHosts = [
+                'youtube.com', 'youtu.be', 'm.youtube.com', 'netflix.com',
+                'primevideo.com', 'hotstar.com', 'jiocinema.com', 'disneyplus.com',
+                'hulu.com', 'max.com', 'sonyliv.com', 'zee5.com'
+            ];
+
+            function isBlockedDomain() {
+                try {
+                    var host = (location.hostname || '').toLowerCase().replace(/^www\./, '');
+                    var path = (location.pathname || '').toLowerCase();
+                    for (var i = 0; i < blockedHosts.length; i++) {
+                        var b = blockedHosts[i];
+                        if (host === b || host.slice(-(b.length + 1)) === '.' + b) return true;
+                    }
+                    if ((host === 'amazon.com' || host.indexOf('.amazon.') !== -1) && path.indexOf('/gp/video') === 0) {
+                        return true;
+                    }
+                } catch (e) {}
+                return false;
+            }
+
             // Detect DRM / Widevine / EME gracefully without breaking playback
             if (navigator.requestMediaKeySystemAccess) {
                 var origEme = navigator.requestMediaKeySystemAccess.bind(navigator);
@@ -28,41 +49,27 @@ object MediaSnifferScript {
                 };
             }
 
-            // Inject scoped CSS for the inline on-page video controller
-            function injectControllerCss() {
+            // Minimal inline CSS: ONLY a discreet top-right Download icon + double-tap seek ripple.
+            // NO duplicate play/pause/seekbar controls stacked over the website's own player!
+            function injectMinimalInlineCss() {
                 if (document.getElementById('__ronny_vc_style')) return;
                 var style = document.createElement('style');
                 style.id = '__ronny_vc_style';
                 style.textContent = [
                     '.__ronny_vc_host { position: relative !important; }',
-                    '.__ronny_vc_layer { position: absolute; inset: 0; pointer-events: none; z-index: 2147483000; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; transition: opacity 0.22s ease; font-family: -apple-system, Roboto, sans-serif; box-sizing: border-box; }',
+                    '.__ronny_vc_layer { position: absolute; inset: 0; pointer-events: none; z-index: 2147483000; opacity: 0; transition: opacity 0.24s cubic-bezier(0.22,1,0.36,1); font-family: -apple-system, Roboto, sans-serif; box-sizing: border-box; }',
                     '.__ronny_vc_layer.is-visible { opacity: 1; }',
-                    '.__ronny_vc_top { display: flex; justify-content: flex-end; align-items: center; padding: 8px 10px; background: linear-gradient(to bottom, rgba(0,0,0,0.58), transparent); }',
-                    '.__ronny_dl_btn { pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; background: rgba(12,14,20,0.78); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; border: 1px solid rgba(255,255,255,0.22); border-radius: 999px; padding: 6px 11px; font-size: 11px; font-weight: 600; cursor: pointer; line-height: 1; }',
-                    '.__ronny_dl_btn:active { transform: scale(0.94); }',
-                    '.__ronny_vc_center { display: flex; align-items: center; justify-content: center; }',
-                    '.__ronny_play_btn { pointer-events: auto; width: 48px; height: 48px; border-radius: 50%; background: rgba(10,12,18,0.68); border: 1px solid rgba(255,255,255,0.28); display: flex; align-items: center; justify-content: center; color: #fff; padding: 0; cursor: pointer; }',
-                    '.__ronny_vc_bottom { display: flex; align-items: center; gap: 8px; padding: 6px 10px 8px; background: linear-gradient(to top, rgba(0,0,0,0.72), transparent); color: #fff; font-size: 11px; }',
-                    '.__ronny_seek { pointer-events: auto; flex: 1; height: 3px; accent-color: #ffffff; cursor: pointer; margin: 0; }',
-                    '.__ronny_time { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 10.5px; opacity: 0.92; }',
-                    '.__ronny_fs_btn { pointer-events: auto; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; }',
-                    '.__ronny_ripple { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(12,14,20,0.76); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; pointer-events: none; opacity: 0; transition: opacity 0.18s ease; }',
+                    '.__ronny_dl_btn { position: absolute; top: 10px; right: 10px; pointer-events: auto; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; background: rgba(12,14,20,0.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; border: 1px solid rgba(255,255,255,0.24); border-radius: 50%; padding: 0; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.35); transition: transform 0.16s ease; }',
+                    '.__ronny_dl_btn:active { transform: scale(0.90); }',
+                    '.__ronny_ripple { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(12,14,20,0.78); color: #fff; padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 700; pointer-events: none; opacity: 0; transition: opacity 0.18s ease; }',
                     '.__ronny_ripple.left { left: 14px; }',
                     '.__ronny_ripple.right { right: 14px; }',
-                    '.__ronny_ripple.show { opacity: 1; }'
+                    '.__ronny_ripple.show { opacity: 1; }',
+                    'html.__ronny_fs_suppress video::-webkit-media-controls { display: none !important; opacity: 0 !important; pointer-events: none !important; }',
+                    'html.__ronny_fs_suppress video::-webkit-media-controls-enclosure { display: none !important; opacity: 0 !important; pointer-events: none !important; }',
+                    'html.__ronny_fs_suppress video::-webkit-media-controls-panel { display: none !important; }'
                 ].join('\n');
                 (document.head || document.documentElement).appendChild(style);
-            }
-
-            function fmtTime(sec) {
-                if (!sec || !isFinite(sec) || sec < 0) return '0:00';
-                sec = Math.floor(sec);
-                var h = Math.floor(sec / 3600);
-                var m = Math.floor((sec % 3600) / 60);
-                var s = sec % 60;
-                var ss = s < 10 ? '0' + s : '' + s;
-                if (h > 0) return h + ':' + (m < 10 ? '0' + m : m) + ':' + ss;
-                return m + ':' + ss;
             }
 
             function buildPayload(url, kind, poster, durationSec, width, height) {
@@ -79,6 +86,7 @@ object MediaSnifferScript {
             }
 
             function reportMedia(url, kind, poster, durationSec, width, height) {
+                if (isBlockedDomain()) return;
                 if (!url || typeof url !== 'string') return;
                 if (url.indexOf('blob:') === 0 || url.indexOf('data:') === 0) return;
                 try {
@@ -95,16 +103,15 @@ object MediaSnifferScript {
                 } catch (e) {}
             }
 
-            function attachInlineController(video) {
+            function attachMinimalInlineHooks(video) {
                 if (!video || video.__ronnyControllerAttached) return;
-                // Only attach to reasonably sized video players (skip tiny animated thumbnails/icons)
                 var rect = video.getBoundingClientRect();
                 if (rect.width > 0 && rect.width < 180 && rect.height > 0 && rect.height < 100) return;
                 var parent = video.parentElement;
                 if (!parent) return;
 
                 video.__ronnyControllerAttached = true;
-                injectControllerCss();
+                injectMinimalInlineCss();
 
                 var cs = window.getComputedStyle(parent);
                 if (cs.position === 'static') {
@@ -114,76 +121,27 @@ object MediaSnifferScript {
                 var layer = document.createElement('div');
                 layer.className = '__ronny_vc_layer';
 
-                var topBar = document.createElement('div');
-                topBar.className = '__ronny_vc_top';
-
-                var dlBtn = document.createElement('button');
-                dlBtn.type = 'button';
-                dlBtn.className = '__ronny_dl_btn';
-                dlBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg><span>Download</span>';
-                if (drmFlagged) dlBtn.style.display = 'none';
-                dlBtn.addEventListener('click', function(ev) {
-                    ev.stopPropagation();
-                    ev.preventDefault();
-                    try {
-                        var src = video.currentSrc || video.src || '';
-                        if (window.RonnyMediaBridge && window.RonnyMediaBridge.onRequestDownload) {
-                            window.RonnyMediaBridge.onRequestDownload(
-                                buildPayload(src, 'video', video.poster || '', video.duration || 0, video.videoWidth || 0, video.videoHeight || 0)
-                            );
-                        }
-                    } catch (e) {}
-                });
-                topBar.appendChild(dlBtn);
-
-                var centerRow = document.createElement('div');
-                centerRow.className = '__ronny_vc_center';
-                var playBtn = document.createElement('button');
-                playBtn.type = 'button';
-                playBtn.className = '__ronny_play_btn';
-                var playSvg = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
-                var pauseSvg = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
-                playBtn.innerHTML = video.paused ? playSvg : pauseSvg;
-                playBtn.addEventListener('click', function(ev) {
-                    ev.stopPropagation();
-                    ev.preventDefault();
-                    if (video.paused) video.play().catch(function(){});
-                    else video.pause();
-                    showBriefly();
-                });
-                centerRow.appendChild(playBtn);
-
-                var bottomBar = document.createElement('div');
-                bottomBar.className = '__ronny_vc_bottom';
-                var curLbl = document.createElement('span');
-                curLbl.className = '__ronny_time';
-                curLbl.textContent = '0:00';
-                var seek = document.createElement('input');
-                seek.type = 'range';
-                seek.className = '__ronny_seek';
-                seek.min = '0';
-                seek.max = '1000';
-                seek.value = '0';
-                var durLbl = document.createElement('span');
-                durLbl.className = '__ronny_time';
-                durLbl.textContent = '0:00';
-                var fsBtn = document.createElement('button');
-                fsBtn.type = 'button';
-                fsBtn.className = '__ronny_fs_btn';
-                fsBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>';
-                fsBtn.addEventListener('click', function(ev) {
-                    ev.stopPropagation();
-                    ev.preventDefault();
-                    var fn = video.requestFullscreen || video.webkitRequestFullscreen || video.webkitEnterFullscreen;
-                    if (fn) {
-                        try { fn.call(video); } catch (e) {}
-                    }
-                });
-
-                bottomBar.appendChild(curLbl);
-                bottomBar.appendChild(seek);
-                bottomBar.appendChild(durLbl);
-                bottomBar.appendChild(fsBtn);
+                var dlBtn = null;
+                if (!isBlockedDomain() && !drmFlagged) {
+                    dlBtn = document.createElement('button');
+                    dlBtn.type = 'button';
+                    dlBtn.className = '__ronny_dl_btn';
+                    dlBtn.setAttribute('aria-label', 'Download video');
+                    dlBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>';
+                    dlBtn.addEventListener('click', function(ev) {
+                        ev.stopPropagation();
+                        ev.preventDefault();
+                        try {
+                            var src = video.currentSrc || video.src || '';
+                            if (window.RonnyMediaBridge && window.RonnyMediaBridge.onRequestDownload) {
+                                window.RonnyMediaBridge.onRequestDownload(
+                                    buildPayload(src, 'video', video.poster || '', video.duration || 0, video.videoWidth || 0, video.videoHeight || 0)
+                                );
+                            }
+                        } catch (e) {}
+                    });
+                    layer.appendChild(dlBtn);
+                }
 
                 var leftRipple = document.createElement('div');
                 leftRipple.className = '__ronny_ripple left';
@@ -192,9 +150,6 @@ object MediaSnifferScript {
                 rightRipple.className = '__ronny_ripple right';
                 rightRipple.textContent = '+10s';
 
-                layer.appendChild(topBar);
-                layer.appendChild(centerRow);
-                layer.appendChild(bottomBar);
                 layer.appendChild(leftRipple);
                 layer.appendChild(rightRipple);
                 parent.appendChild(layer);
@@ -205,40 +160,17 @@ object MediaSnifferScript {
                         layer.classList.remove('is-visible');
                         return;
                     }
+                    if (dlBtn) {
+                        dlBtn.style.display = (drmFlagged || isBlockedDomain()) ? 'none' : 'inline-flex';
+                    }
                     layer.classList.add('is-visible');
                     if (hideTimer) clearTimeout(hideTimer);
-                    if (!video.paused) {
-                        hideTimer = setTimeout(function() {
-                            layer.classList.remove('is-visible');
-                        }, 2500);
-                    }
+                    hideTimer = setTimeout(function() {
+                        layer.classList.remove('is-visible');
+                    }, 2600);
                 }
 
-                function updateProgress() {
-                    var dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-                    curLbl.textContent = fmtTime(video.currentTime);
-                    durLbl.textContent = fmtTime(dur);
-                    if (dur > 0 && !seek.__dragging) {
-                        seek.value = String(Math.round((video.currentTime / dur) * 1000));
-                    }
-                    playBtn.innerHTML = video.paused ? playSvg : pauseSvg;
-                }
-
-                seek.addEventListener('pointerdown', function(ev) { ev.stopPropagation(); seek.__dragging = true; });
-                seek.addEventListener('pointerup', function(ev) { ev.stopPropagation(); seek.__dragging = false; });
-                seek.addEventListener('click', function(ev) { ev.stopPropagation(); });
-                seek.addEventListener('input', function(ev) {
-                    ev.stopPropagation();
-                    var dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-                    if (dur > 0) {
-                        var t = (parseFloat(seek.value) / 1000) * dur;
-                        video.currentTime = t;
-                        curLbl.textContent = fmtTime(t);
-                    }
-                    showBriefly();
-                });
-
-                // Double-tap left/right seek directly on inline video
+                // Clean double-tap left/right (-10s / +10s) seek hook without blocking site controls
                 var lastTapTime = 0;
                 var lastTapSide = '';
                 var rippleTimer = null;
@@ -247,12 +179,13 @@ object MediaSnifferScript {
                     var now = Date.now();
                     var r = video.getBoundingClientRect();
                     var relX = (ev.clientX - r.left) / Math.max(1, r.width);
-                    var side = relX < 0.42 ? 'left' : (relX > 0.58 ? 'right' : 'mid');
+                    var side = relX < 0.40 ? 'left' : (relX > 0.60 ? 'right' : 'mid');
                     if (now - lastTapTime < 280 && side === lastTapSide && side !== 'mid') {
                         var delta = side === 'right' ? 10 : -10;
                         var dur = isFinite(video.duration) ? video.duration : 1e9;
                         video.currentTime = Math.max(0, Math.min(dur, (video.currentTime || 0) + delta));
                         var targetEl = side === 'right' ? rightRipple : leftRipple;
+                        layer.classList.add('is-visible');
                         targetEl.classList.add('show');
                         if (rippleTimer) clearTimeout(rippleTimer);
                         rippleTimer = setTimeout(function() {
@@ -267,17 +200,13 @@ object MediaSnifferScript {
                     }
                 }, { passive: true });
 
-                ['play', 'pause', 'timeupdate', 'loadedmetadata', 'playing'].forEach(function(ev) {
-                    video.addEventListener(ev, function() {
-                        updateProgress();
-                        if (ev === 'play' || ev === 'pause') showBriefly();
-                    }, { passive: true });
+                ['play', 'loadedmetadata', 'playing'].forEach(function(ev) {
+                    video.addEventListener(ev, showBriefly, { passive: true });
                 });
 
                 document.addEventListener('fullscreenchange', function() {
                     if (document.fullscreenElement) layer.classList.remove('is-visible');
                 });
-                updateProgress();
             }
 
             function inspectElement(el) {
@@ -297,7 +226,7 @@ object MediaSnifferScript {
                     if (s && s.src) reportMedia(s.src, isAudio ? 'audio' : 'video', poster, dur, w, h);
                 }
                 if (!isAudio) {
-                    attachInlineController(el);
+                    attachMinimalInlineHooks(el);
                 }
             }
 
@@ -344,13 +273,10 @@ object MediaSnifferScript {
         })();
     """.trimIndent()
 
-    fun seekActiveVideoJs(deltaSeconds: Int): String = """
-        (function() {
+    private const val FIND_ACTIVE_VIDEO_JS = """
+        function __findV() {
             var fs = document.fullscreenElement || document.webkitFullscreenElement;
-            var v = (fs && fs.tagName === 'VIDEO') ? fs : null;
-            if (!v && fs && fs.querySelector) {
-                v = fs.querySelector('video');
-            }
+            var v = (fs && fs.tagName === 'VIDEO') ? fs : (fs && fs.querySelector ? fs.querySelector('video') : null);
             if (!v) {
                 var all = Array.prototype.slice.call(document.querySelectorAll('video'));
                 all.sort(function(a, b) {
@@ -361,6 +287,48 @@ object MediaSnifferScript {
                 });
                 v = all[0];
             }
+            return v;
+        }
+    """
+
+    fun setFullscreenControlsSuppressedJs(suppress: Boolean): String = """
+        (function() {
+            $FIND_ACTIVE_VIDEO_JS
+            var root = document.documentElement;
+            var v = __findV();
+            if (${if (suppress) "true" else "false"}) {
+                if (root) root.classList.add('__ronny_fs_suppress');
+                var all = document.querySelectorAll('video');
+                for (var i = 0; i < all.length; i++) {
+                    var el = all[i];
+                    if (el.hasAttribute('controls')) {
+                        el.__ronnyHadControls = true;
+                        el.removeAttribute('controls');
+                    }
+                }
+            } else {
+                if (root) root.classList.remove('__ronny_fs_suppress');
+                var all2 = document.querySelectorAll('video');
+                for (var j = 0; j < all2.length; j++) {
+                    var el2 = all2[j];
+                    if (el2.__ronnyHadControls) {
+                        el2.setAttribute('controls', '');
+                        el2.__ronnyHadControls = false;
+                    }
+                    el2.style.objectFit = '';
+                }
+                if (v && v.__ronnyHadControls) {
+                    v.setAttribute('controls', '');
+                    v.__ronnyHadControls = false;
+                }
+            }
+        })();
+    """.trimIndent()
+
+    fun seekActiveVideoJs(deltaSeconds: Int): String = """
+        (function() {
+            $FIND_ACTIVE_VIDEO_JS
+            var v = __findV();
             if (v) {
                 var dur = isFinite(v.duration) ? v.duration : 1e9;
                 v.currentTime = Math.max(0, Math.min(dur, (v.currentTime || 0) + ($deltaSeconds)));
@@ -370,35 +338,171 @@ object MediaSnifferScript {
         })();
     """.trimIndent()
 
-    fun queryActiveVideoProgressJs(): String = """
+    fun seekToMsActiveVideoJs(targetMs: Long): String = """
         (function() {
-            var fs = document.fullscreenElement || document.webkitFullscreenElement;
-            var v = (fs && fs.tagName === 'VIDEO') ? fs : (fs && fs.querySelector ? fs.querySelector('video') : null);
-            if (!v) {
-                var all = Array.prototype.slice.call(document.querySelectorAll('video'));
-                v = all.sort(function(a, b) { return (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight); })[0];
+            $FIND_ACTIVE_VIDEO_JS
+            var v = __findV();
+            if (v) {
+                var dur = isFinite(v.duration) ? v.duration : 1e9;
+                v.currentTime = Math.max(0, Math.min(dur, ($targetMs) / 1000.0));
+                return v.currentTime;
             }
-            if (!v) return '';
-            return Math.round((v.currentTime || 0) * 1000) + '|' + Math.round(((isFinite(v.duration) ? v.duration : 0)) * 1000);
+            return -1;
         })();
     """.trimIndent()
 
+    val TOGGLE_PLAY_PAUSE_VIDEO_JS = """
+        (function() {
+            $FIND_ACTIVE_VIDEO_JS
+            var v = __findV();
+            if (!v) return '';
+            if (v.paused) {
+                v.play().catch(function(){});
+                return 'playing';
+            } else {
+                v.pause();
+                return 'paused';
+            }
+        })();
+    """.trimIndent()
+
+    fun setActiveVideoSpeedJs(speed: Float): String = """
+        (function() {
+            $FIND_ACTIVE_VIDEO_JS
+            var v = __findV();
+            if (v) v.playbackRate = $speed;
+        })();
+    """.trimIndent()
+
+    fun setActiveVideoObjectFitJs(fit: String): String = """
+        (function() {
+            $FIND_ACTIVE_VIDEO_JS
+            var v = __findV();
+            if (v) v.style.objectFit = '$fit';
+        })();
+    """.trimIndent()
+
+    fun queryActiveVideoStateJs(): String = """
+        (function() {
+            $FIND_ACTIVE_VIDEO_JS
+            var v = __findV();
+            if (!v) return '';
+            var cur = Math.round((v.currentTime || 0) * 1000);
+            var dur = Math.round((isFinite(v.duration) ? v.duration : 0) * 1000);
+            var paused = v.paused ? '1' : '0';
+            var rate = v.playbackRate || 1.0;
+            return cur + '|' + dur + '|' + paused + '|' + rate;
+        })();
+    """.trimIndent()
+
+    val RESET_VIEWPORT_ZOOM_JS = """
+        (function() {
+            try {
+                document.documentElement.style.zoom = '';
+                if (document.body) document.body.style.zoom = '';
+                var meta = document.querySelector('meta[name="viewport"]');
+                if (meta) {
+                    var orig = meta.getAttribute('data-ronny-orig-vp') || meta.getAttribute('content') || 'width=device-width, initial-scale=1.0';
+                    if (!meta.getAttribute('data-ronny-orig-vp')) meta.setAttribute('data-ronny-orig-vp', orig);
+                    var normalized = orig.replace(/initial-scale\s*=\s*[^,]+/i, 'initial-scale=1.0');
+                    if (normalized.indexOf('initial-scale') === -1) normalized += ', initial-scale=1.0';
+                    meta.setAttribute('content', normalized);
+                }
+                var maxY = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
+                var safeY = Math.min(Math.max(0, window.scrollY || 0), maxY);
+                window.scrollTo(0, safeY);
+                if (window.visualViewport && window.visualViewport.scale > 1.05) {
+                    window.scrollTo(0, safeY);
+                }
+            } catch (e) {}
+        })();
+    """.trimIndent()
+
+    /**
+     * Smart, aggressive CSS dark mode for bright websites that don't respond to native dark themes.
+     * Detects computed page luminance so natively dark pages (or pages already darkened by
+     * WebSettingsCompat algorithmic darkening) are NEVER double-inverted.
+     */
     val FORCE_DARK_CSS_JS = """
         (function() {
-            var id = '__ronny_force_dark_style';
-            if (document.getElementById(id)) return;
-            var style = document.createElement('style');
-            style.id = id;
-            style.textContent = [
-                'html { filter: invert(0.92) hue-rotate(180deg) !important; background: #0a0c12 !important; }',
-                'img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }'
-            ].join('\n');
-            (document.head || document.documentElement).appendChild(style);
+            var styleId = '__ronny_force_dark_style';
+            var style = document.getElementById(styleId);
+            if (!style) {
+                style = document.createElement('style');
+                style.id = styleId;
+                style.textContent = [
+                    'html.__ronny_dark_active { filter: invert(0.92) hue-rotate(180deg) !important; background: #111318 !important; }',
+                    'html.__ronny_dark_active img, html.__ronny_dark_active video, html.__ronny_dark_active picture, html.__ronny_dark_active canvas, html.__ronny_dark_active svg, html.__ronny_dark_active iframe { filter: invert(1) hue-rotate(180deg) !important; }'
+                ].join('\n');
+                (document.head || document.documentElement).appendChild(style);
+            }
+
+            function parseRgbLuminance(colorStr) {
+                if (!colorStr || colorStr === 'transparent') return null;
+                var m = colorStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+                if (!m) return null;
+                var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+                if (a < 0.25) return null;
+                return (0.299 * parseInt(m[1], 10) + 0.587 * parseInt(m[2], 10) + 0.114 * parseInt(m[3], 10));
+            }
+
+            function evaluateDarkMode() {
+                try {
+                    var html = document.documentElement;
+                    if (!html) return;
+                    // Temporarily remove class only when sampling raw bg
+                    var hadClass = html.classList.contains('__ronny_dark_active');
+                    var bgLum = null;
+                    if (!hadClass) {
+                        var bodyStyle = document.body ? window.getComputedStyle(document.body).backgroundColor : null;
+                        var htmlStyle = window.getComputedStyle(html).backgroundColor;
+                        bgLum = parseRgbLuminance(bodyStyle);
+                        if (bgLum === null) bgLum = parseRgbLuminance(htmlStyle);
+                        // Unspecified/transparent defaults to white in WebView unless color-scheme is dark
+                        if (bgLum === null) {
+                            var csMeta = document.querySelector('meta[name="color-scheme"]');
+                            var metaDark = csMeta && /dark/i.test(csMeta.getAttribute('content') || '') && !/light/i.test(csMeta.getAttribute('content') || '');
+                            var rootCs = (window.getComputedStyle(html).colorScheme || '');
+                            bgLum = (metaDark || rootCs === 'dark') ? 20 : 255;
+                        }
+                        if (bgLum >= 135) {
+                            html.classList.add('__ronny_dark_active');
+                        }
+                    } else {
+                        // Already applied; keep active
+                    }
+                } catch (e) {}
+            }
+
+            window.__ronnyEvalDarkMode = evaluateDarkMode;
+            evaluateDarkMode();
+
+            if (!window.__ronnyDarkObserver) {
+                var pending = null;
+                window.__ronnyDarkObserver = new MutationObserver(function() {
+                    if (pending) return;
+                    pending = setTimeout(function() {
+                        pending = null;
+                        if (window.__ronnyEvalDarkMode) window.__ronnyEvalDarkMode();
+                    }, 350);
+                });
+                if (document.documentElement) {
+                    window.__ronnyDarkObserver.observe(document.documentElement, { childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+                }
+            }
         })();
     """.trimIndent()
 
     val REMOVE_FORCE_DARK_CSS_JS = """
         (function() {
+            if (window.__ronnyDarkObserver) {
+                try { window.__ronnyDarkObserver.disconnect(); } catch (e) {}
+                window.__ronnyDarkObserver = null;
+            }
+            window.__ronnyEvalDarkMode = null;
+            if (document.documentElement) {
+                document.documentElement.classList.remove('__ronny_dark_active');
+            }
             var existing = document.getElementById('__ronny_force_dark_style');
             if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
         })();
@@ -443,7 +547,6 @@ object MediaSnifferScript {
                     var p = cur.parentElement;
                     if (!p || protectedTags[p.tagName] || protectedIds[p.id]) break;
                     var pText = (p.innerText || p.textContent || '').trim();
-                    // Walk up only while container still strictly encapsulates the notice banner
                     if (pText.length <= 280 && looksLikeSafeSearchNotice(pText)) {
                         var rect = p.getBoundingClientRect ? p.getBoundingClientRect() : null;
                         if (!rect || rect.height <= 140) {
@@ -459,19 +562,16 @@ object MediaSnifferScript {
 
             window.__ronnyHideSsBanner = function() {
                 try {
-                    // 1) Attribute / role hints for Google SafeSearch lock notices
                     var attrNodes = document.querySelectorAll('[data-attrid*="safesearch" i], [aria-label*="SafeSearch is locked" i]');
                     for (var i = 0; i < attrNodes.length; i++) {
                         attrNodes[i].classList.add('__ronny_ss_hidden');
                     }
-                    // 2) Targeted text-node scan inside compact banner elements
                     var candidates = document.querySelectorAll('div, section, aside, p, span');
                     for (var j = 0; j < candidates.length; j++) {
                         var el = candidates[j];
                         if (el.classList.contains('__ronny_ss_hidden') || protectedIds[el.id] || protectedTags[el.tagName]) continue;
                         var txt = (el.textContent || '').trim();
                         if (!looksLikeSafeSearchNotice(txt)) continue;
-                        // Prefer compact leaf-ish match, then walk up to exact banner card
                         var hasChildMatch = false;
                         var children = el.children || [];
                         for (var k = 0; k < children.length; k++) {

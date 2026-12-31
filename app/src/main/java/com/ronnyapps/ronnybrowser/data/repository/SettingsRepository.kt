@@ -184,7 +184,8 @@ data class BrowserSettings(
     val biometricUnlockEnabled: Boolean = true,
     // Polish & Privacy
     val tactileHapticsEnabled: Boolean = true,
-    val hideRecentsContent: Boolean = true
+    val hideRecentsContent: Boolean = true,
+    val showVaultThumbnails: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -211,6 +212,7 @@ class SettingsRepository(private val context: Context) {
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_unlock_enabled")
         val TACTILE_HAPTICS = booleanPreferencesKey("tactile_haptics_enabled")
         val HIDE_RECENTS_CONTENT = booleanPreferencesKey("hide_recents_content")
+        val SHOW_VAULT_THUMBNAILS = booleanPreferencesKey("show_vault_thumbnails")
     }
 
     val settingsFlow: Flow<BrowserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -239,7 +241,8 @@ class SettingsRepository(private val context: Context) {
                 ?: PasscodeScope.VAULT_ONLY,
             biometricUnlockEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: true,
             tactileHapticsEnabled = prefs[Keys.TACTILE_HAPTICS] ?: true,
-            hideRecentsContent = prefs[Keys.HIDE_RECENTS_CONTENT] ?: true
+            hideRecentsContent = prefs[Keys.HIDE_RECENTS_CONTENT] ?: true,
+            showVaultThumbnails = prefs[Keys.SHOW_VAULT_THUMBNAILS] ?: false
         )
     }
 
@@ -291,6 +294,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setHideRecentsContent(enabled: Boolean) = edit {
         it[Keys.HIDE_RECENTS_CONTENT] = enabled
+    }
+
+    suspend fun setShowVaultThumbnails(show: Boolean) = edit {
+        it[Keys.SHOW_VAULT_THUMBNAILS] = show
     }
 
     suspend fun toggleSiteAdBlock(host: String) = edit { prefs ->

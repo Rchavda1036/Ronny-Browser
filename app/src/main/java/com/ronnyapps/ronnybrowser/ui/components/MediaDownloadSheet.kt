@@ -138,6 +138,7 @@ fun MediaDownloadSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         sheetMaxWidth = 480.dp,
+        scrimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = if (ext.isDark) 0.45f else 0.32f),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {

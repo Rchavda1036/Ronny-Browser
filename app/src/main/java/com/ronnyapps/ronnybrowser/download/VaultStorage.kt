@@ -124,6 +124,66 @@ class VaultStorage(private val context: Context) {
         thumbPath to durationMs
     }
 
+    suspend fun extractDurationMs(mediaFile: File): Long = withContext(Dispatchers.IO) {
+        if (!mediaFile.exists() || mediaFile.length() == 0L) return@withContext 0L
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(mediaFile.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun extractFrameAtTime(mediaPath: String, timeMs: Long, maxWidth: Int = 640): Bitmap? =
+        withContext(Dispatchers.IO) {
+            val file = File(mediaPath)
+            if (!file.exists() || file.length() == 0L) return@withContext null
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val frame = retriever.getFrameAtTime(
+                    timeMs.coerceAtLeast(0L) * 1000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                ) ?: retriever.frameAtTime
+                if (frame != null) {
+                    val scaled = scaleBitmap(frame, maxWidth)
+                    if (scaled !== frame) frame.recycle()
+                    scaled
+                } else null
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
+    suspend fun saveCustomThumbnail(
+        downloadId: String,
+        mediaPath: String,
+        timeMs: Long,
+        previousThumbPath: String?
+    ): String? = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val frame = extractFrameAtTime(mediaPath, timeMs, maxWidth = 640) ?: return@withContext null
+        try {
+            val outFile = File(thumbsDir, "${downloadId}_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                frame.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+            }
+            if (!previousThumbPath.isNullOrBlank() && previousThumbPath != outFile.absolutePath) {
+                runCatching { File(previousThumbPath).delete() }
+            }
+            outFile.absolutePath
+        } catch (_: Exception) {
+            null
+        } finally {
+            frame.recycle()
+        }
+    }
+
     private fun scaleBitmap(src: Bitmap, maxWidth: Int): Bitmap {
         if (src.width <= maxWidth) return src
         val ratio = maxWidth.toFloat() / src.width.toFloat()

@@ -177,6 +177,42 @@ object MediaSniffer {
         return null
     }
 
+    val BLOCKED_DOWNLOAD_DOMAINS = setOf(
+        "youtube.com",
+        "youtu.be",
+        "m.youtube.com",
+        "netflix.com",
+        "primevideo.com",
+        "hotstar.com",
+        "jiocinema.com",
+        "disneyplus.com",
+        "hulu.com",
+        "max.com",
+        "sonyliv.com",
+        "zee5.com"
+    )
+
+    fun isDownloadBlockedUrl(pageUrl: String?): Boolean {
+        if (pageUrl.isNullOrBlank()) return false
+        return try {
+            val uri = Uri.parse(pageUrl)
+            val host = uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.") ?: return false
+            val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+            if (BLOCKED_DOWNLOAD_DOMAINS.any { host == it || host.endsWith(".$it") }) {
+                return true
+            }
+            // Amazon Prime Video nested path
+            if ((host == "amazon.com" || host.endsWith(".amazon.com") || host.contains(".amazon.")) &&
+                path.startsWith("/gp/video")
+            ) {
+                return true
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun buildCandidate(
         url: String,
         pageUrl: String,
@@ -190,6 +226,7 @@ object MediaSniffer {
         height: Int = 0,
         isDrm: Boolean = false
     ): DetectedMedia? {
+        if (isDownloadBlockedUrl(pageUrl) || isDownloadBlockedUrl(url)) return null
         val (kind, mime, ext) = classifyUrl(url, mimeHint) ?: return null
         val headers = captureHeaders(url, pageUrl, requestHeaders, userAgent)
         val rawTitle = pageTitle.trim().takeIf { it.isNotBlank() && it != "about:home" }

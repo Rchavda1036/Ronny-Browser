@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,9 +16,10 @@ import kotlinx.coroutines.launch
         HistoryEntity::class,
         TabEntity::class,
         VaultFolderEntity::class,
-        DownloadEntity::class
+        DownloadEntity::class,
+        VideoMarkerEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class RonnyDatabase : RoomDatabase() {
@@ -26,10 +28,29 @@ abstract class RonnyDatabase : RoomDatabase() {
     abstract fun tabDao(): TabDao
     abstract fun vaultFolderDao(): VaultFolderDao
     abstract fun downloadDao(): DownloadDao
+    abstract fun videoMarkerDao(): VideoMarkerDao
 
     companion object {
         @Volatile
         private var INSTANCE: RonnyDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `video_markers` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `videoId` TEXT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        `noteText` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_video_markers_videoId` ON `video_markers` (`videoId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_video_markers_timestampMs` ON `video_markers` (`timestampMs`)")
+            }
+        }
 
         fun getInstance(context: Context): RonnyDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -38,6 +59,7 @@ abstract class RonnyDatabase : RoomDatabase() {
                     RonnyDatabase::class.java,
                     "ronny_browser.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

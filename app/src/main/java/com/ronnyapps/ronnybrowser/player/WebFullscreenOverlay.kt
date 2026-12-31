@@ -15,32 +15,53 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,58 +69,83 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.ronnyapps.ronnybrowser.core.FormatUtils
+import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
+import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
+import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
+import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private val OverlayScrimBg = Color(0xBD0A0C12)
+private val OverlayScrimBg = Color(0xCC0A0C12)
 private val OverlayScrimInk = Color(0xFFF8FAFC)
 
+private enum class WebAspectMode(val label: String, val cssFit: String) {
+    FIT("Fit", "contain"),
+    FILL("Fill", "fill"),
+    ZOOM("Zoom", "cover")
+}
+
 /**
- * Fullscreen HTML5 / blob MSE gesture overlay wrapping WebChromeClient.onShowCustomView.
- * Supports:
- * - Left vertical swipe: Brightness HUD
- * - Right vertical swipe: Volume HUD
- * - Double-tap Left/Right: JS seek (-10s/+10s) with animated ripple HUD
- * - Horizontal drag: Smooth JS timeline scrubbing with live preview timestamp
- * - Floating controls: Download (with live downloading/saved badge), Manual Rotate, Lock, Exit
+ * Unified Aloha-style Fullscreen Web Video Player Overlay wrapping WebChromeClient.onShowCustomView.
+ * Suppresses native HTML5 <video controls> via JS/CSS while active so ONLY ONE clean control set renders.
  */
 @Composable
 fun WebFullscreenOverlay(
     customView: View,
+    title: String,
     seekIntervalSeconds: Int,
     accentColor: Color,
     hasDownloadableMedia: Boolean,
     isDownloadingCurrent: Boolean,
     isSavedCurrent: Boolean,
     onJsSeek: (Int) -> Unit,
-    onQueryProgress: ((currentMs: Long, durationMs: Long) -> Unit) -> Unit,
+    onJsSeekToMs: (Long) -> Unit,
+    onTogglePlayPause: ((isPlaying: Boolean) -> Unit) -> Unit,
+    onSetPlaybackSpeed: (Float) -> Unit,
+    onSetObjectFit: (String) -> Unit,
+    onQueryState: ((currentMs: Long, durationMs: Long, isPlaying: Boolean, playbackRate: Float) -> Unit) -> Unit,
     onOpenDownloadSheet: () -> Unit,
+    onEnterPip: (() -> Unit)? = null,
     onExitFullscreen: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    val haptics = LocalRonnyHaptics.current
     val scope = rememberCoroutineScope()
+    val onAccent = remember(accentColor) { contrastInkFor(accentColor) }
 
+    var controlsVisible by remember { mutableStateOf(true) }
+    var interactionTick by remember { mutableIntStateOf(0) }
     var isLocked by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var currentMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var isSeekingSlider by remember { mutableStateOf(false) }
+    var sliderValue by remember { mutableFloatStateOf(0f) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var speedMenuOpen by remember { mutableStateOf(false) }
+    var aspectMode by remember { mutableStateOf(WebAspectMode.FIT) }
+
     var verticalHud by remember { mutableStateOf(VerticalHudState()) }
     var doubleTapHud by remember { mutableStateOf(DoubleTapHudState()) }
     var scrubHud by remember { mutableStateOf(ScrubHudState()) }
     var lastTapForward by remember { mutableStateOf<Boolean?>(null) }
     var accumSeek by remember { mutableIntStateOf(0) }
-    var cachedCurrentMs by remember { mutableStateOf(0L) }
-    var cachedDurationMs by remember { mutableStateOf(0L) }
 
     DisposableEffect(activity) {
         val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -119,9 +165,34 @@ fun WebFullscreenOverlay(
         }
     }
 
+    // Poll HTML5 video playback state for unified seekbar & play/pause icon
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (!isSeekingSlider) {
+                onQueryState { cur, dur, playing, rate ->
+                    currentMs = cur
+                    durationMs = dur
+                    isPlaying = playing
+                    playbackSpeed = rate
+                }
+            }
+            delay(380L)
+        }
+    }
+
+    // Auto-fade controls after 3.2s when playing
+    LaunchedEffect(controlsVisible, isPlaying, interactionTick, speedMenuOpen) {
+        if (controlsVisible && isPlaying && !speedMenuOpen) {
+            delay(3200L)
+            controlsVisible = false
+        }
+    }
+
     fun triggerSeek(forward: Boolean) {
         val delta = if (forward) seekIntervalSeconds else -seekIntervalSeconds
         onJsSeek(delta)
+        currentMs = (currentMs + delta * 1000L).coerceIn(0L, if (durationMs > 0L) durationMs else Long.MAX_VALUE)
+        haptics.tick()
         if (lastTapForward == forward && doubleTapHud.visible) {
             accumSeek += seekIntervalSeconds
         } else {
@@ -151,6 +222,10 @@ fun WebFullscreenOverlay(
                 GestureInterceptFrameLayout(
                     context = ctx,
                     isLockedProvider = { isLocked },
+                    onSingleTap = {
+                        controlsVisible = !controlsVisible
+                        interactionTick++
+                    },
                     onDoubleTapSide = { forward -> triggerSeek(forward) },
                     onVerticalDragStart = { isLeft ->
                         val startLevel = if (isLeft) {
@@ -188,16 +263,18 @@ fun WebFullscreenOverlay(
                         }
                     },
                     onHorizontalDragStart = {
-                        onQueryProgress { cur, dur ->
-                            cachedCurrentMs = cur
-                            cachedDurationMs = dur
+                        onQueryState { cur, dur, playing, rate ->
+                            currentMs = cur
+                            durationMs = dur
+                            isPlaying = playing
+                            playbackSpeed = rate
                         }
-                        scrubHud = ScrubHudState(true, 0L, cachedCurrentMs, cachedDurationMs)
+                        scrubHud = ScrubHudState(true, 0L, currentMs, durationMs)
                     },
                     onHorizontalDragUpdate = { deltaMs ->
-                        val target = (cachedCurrentMs + deltaMs)
-                            .coerceIn(0L, if (cachedDurationMs > 0L) cachedDurationMs else Long.MAX_VALUE)
-                        scrubHud = ScrubHudState(true, deltaMs, target, cachedDurationMs)
+                        val target = (currentMs + deltaMs)
+                            .coerceIn(0L, if (durationMs > 0L) durationMs else Long.MAX_VALUE)
+                        scrubHud = ScrubHudState(true, deltaMs, target, durationMs)
                     },
                     onHorizontalDragEnd = { finalDeltaMs ->
                         val secDelta = (finalDeltaMs / 1000L).toInt()
@@ -241,123 +318,296 @@ fun WebFullscreenOverlay(
                 .padding(bottom = if (isTablet) 112.dp else 84.dp)
         )
 
-        // Floating Mini Controls (top-right corner)
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(12.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(OverlayScrimBg)
-                .border(1.dp, OverlayScrimInk.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!isLocked && hasDownloadableMedia) {
-                when {
-                    isDownloadingCurrent -> Box(
-                        modifier = Modifier.size(36.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = accentColor,
-                            strokeWidth = 2.2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    isSavedCurrent -> MiniOverlayIcon(
-                        icon = Icons.Rounded.CheckCircle,
-                        tint = Color(0xFF34D399),
-                        contentDescription = "Saved in Vault",
-                        onClick = onOpenDownloadSheet
-                    )
-                    else -> MiniOverlayIcon(
-                        icon = Icons.Rounded.Download,
-                        tint = accentColor,
-                        contentDescription = "Download",
-                        onClick = onOpenDownloadSheet
-                    )
-                }
-            }
-            if (!isLocked) {
-                MiniOverlayIcon(
-                    icon = Icons.Rounded.ScreenRotation,
-                    tint = OverlayScrimInk,
-                    contentDescription = "Rotate",
-                    onClick = {
-                        activity?.let { act ->
-                            val cur = act.resources.configuration.orientation
-                            act.requestedOrientation = if (cur == Configuration.ORIENTATION_LANDSCAPE) {
-                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                            } else {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            }
+        // Screen Locked Floating Unlock Chip
+        if (isLocked) {
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(RonnyMotion.HudFade),
+                exit = fadeOut(RonnyMotion.HudFade),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .ronnyPressScale()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(OverlayScrimBg)
+                        .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                        .clickable {
+                            haptics.tap()
+                            isLocked = false
+                            controlsVisible = true
+                            interactionTick++
                         }
-                    }
-                )
-            }
-            MiniOverlayIcon(
-                icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                tint = if (isLocked) accentColor else OverlayScrimInk,
-                contentDescription = if (isLocked) "Unlock" else "Lock",
-                onClick = { isLocked = !isLocked }
-            )
-            if (!isLocked) {
-                MiniOverlayIcon(
-                    icon = Icons.Rounded.Close,
-                    tint = OverlayScrimInk,
-                    contentDescription = "Exit Fullscreen",
-                    onClick = onExitFullscreen
-                )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Lock, "Unlock", tint = accentColor, modifier = Modifier.size(20.dp))
+                    Text("Tap to Unlock", color = OverlayScrimInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
+        // Single Unified Aloha-Style Controls Overlay (Top bar + Center Play/Seek + Bottom bar)
         AnimatedVisibility(
-            visible = isLocked,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 18.dp)
+            visible = controlsVisible && !isLocked,
+            enter = fadeIn(RonnyMotion.HudFade),
+            exit = fadeOut(RonnyMotion.HudFade),
+            modifier = Modifier.fillMaxSize()
         ) {
-            Text(
-                text = "Screen Locked • Tap lock icon to unlock",
-                color = OverlayScrimInk,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(OverlayScrimBg)
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Top Bar: Back, Title, Download (non-blocklisted/non-DRM), PiP
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                        .statusBarsPadding()
+                        .padding(horizontal = if (isTablet) 20.dp else 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { haptics.tap(); onExitFullscreen() }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Exit Fullscreen", tint = OverlayScrimInk)
+                    }
+                    Text(
+                        text = title.ifBlank { "Video" },
+                        color = OverlayScrimInk,
+                        fontSize = if (isTablet) 18.sp else 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).basicMarquee().padding(end = 8.dp)
+                    )
+                    if (hasDownloadableMedia) {
+                        when {
+                            isDownloadingCurrent -> Box(
+                                modifier = Modifier.size(40.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = accentColor,
+                                    strokeWidth = 2.4.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            isSavedCurrent -> IconButton(onClick = { haptics.tap(); onOpenDownloadSheet() }) {
+                                Icon(Icons.Rounded.CheckCircle, "Saved in Vault", tint = Color(0xFF34D399))
+                            }
+                            else -> IconButton(onClick = { haptics.tap(); onOpenDownloadSheet() }) {
+                                Icon(Icons.Rounded.Download, "Download", tint = accentColor)
+                            }
+                        }
+                    }
+                    if (onEnterPip != null) {
+                        IconButton(onClick = { haptics.tap(); onEnterPip() }) {
+                            Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = OverlayScrimInk)
+                        }
+                    }
+                }
+
+                // Center Rewind / Play-Pause / Forward
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isTablet) 56.dp else 36.dp)
+                ) {
+                    IconButton(
+                        onClick = { triggerSeek(false); interactionTick++ },
+                        modifier = Modifier
+                            .ronnyPressScale()
+                            .size(if (isTablet) 68.dp else 56.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x66000000))
+                    ) {
+                        Icon(
+                            Icons.Rounded.Replay10,
+                            "Rewind",
+                            tint = OverlayScrimInk,
+                            modifier = Modifier.size(if (isTablet) 36.dp else 30.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onTogglePlayPause { playing -> isPlaying = playing }
+                            interactionTick++
+                        },
+                        modifier = Modifier
+                            .ronnyPressScale(0.92f)
+                            .size(if (isTablet) 88.dp else 74.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.94f))
+                    ) {
+                        Icon(
+                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (isPlaying) "Pause" else "Play",
+                            tint = onAccent,
+                            modifier = Modifier.size(if (isTablet) 48.dp else 40.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { triggerSeek(true); interactionTick++ },
+                        modifier = Modifier
+                            .ronnyPressScale()
+                            .size(if (isTablet) 68.dp else 56.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x66000000))
+                    ) {
+                        Icon(
+                            Icons.Rounded.Forward10,
+                            "Forward",
+                            tint = OverlayScrimInk,
+                            modifier = Modifier.size(if (isTablet) 36.dp else 30.dp)
+                        )
+                    }
+                }
+
+                // Bottom Bar: Seekbar + Lock, Speed, Aspect Ratio, Manual Orientation
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
+                        .navigationBarsPadding()
+                        .padding(horizontal = if (isTablet) 32.dp else 16.dp, vertical = 14.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            FormatUtils.formatDuration(
+                                if (isSeekingSlider) (sliderValue * durationMs).toLong() else currentMs
+                            ),
+                            color = OverlayScrimInk,
+                            fontSize = if (isTablet) 13.5.sp else 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        val displayProgress = if (durationMs > 0L) {
+                            if (isSeekingSlider) sliderValue else (currentMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                        } else 0f
+                        Slider(
+                            value = displayProgress,
+                            enabled = durationMs > 0L,
+                            onValueChange = {
+                                isSeekingSlider = true
+                                sliderValue = it
+                                interactionTick++
+                            },
+                            onValueChangeFinished = {
+                                haptics.tick()
+                                val target = (sliderValue * durationMs).toLong()
+                                onJsSeekToMs(target)
+                                currentMs = target
+                                isSeekingSlider = false
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = accentColor,
+                                activeTrackColor = accentColor,
+                                inactiveTrackColor = OverlayScrimInk.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            FormatUtils.formatDuration(durationMs),
+                            color = OverlayScrimInk.copy(alpha = 0.8f),
+                            fontSize = if (isTablet) 13.5.sp else 12.sp
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WebControlPill(Icons.Rounded.LockOpen, "Lock") {
+                            haptics.tap()
+                            isLocked = true
+                            controlsVisible = true
+                            interactionTick++
+                        }
+                        Box {
+                            WebControlPill(Icons.Rounded.Speed, "${playbackSpeed}x") {
+                                haptics.tap()
+                                speedMenuOpen = true
+                                interactionTick++
+                            }
+                            DropdownMenu(
+                                expanded = speedMenuOpen,
+                                onDismissRequest = { speedMenuOpen = false },
+                                modifier = Modifier.background(Color(0xFF141822))
+                            ) {
+                                listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "${spd}x",
+                                                color = if (spd == playbackSpeed) accentColor else OverlayScrimInk,
+                                                fontWeight = if (spd == playbackSpeed) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            haptics.tick()
+                                            playbackSpeed = spd
+                                            onSetPlaybackSpeed(spd)
+                                            speedMenuOpen = false
+                                            interactionTick++
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        WebControlPill(Icons.Rounded.AspectRatio, aspectMode.label) {
+                            haptics.tick()
+                            val next = WebAspectMode.entries[(aspectMode.ordinal + 1) % WebAspectMode.entries.size]
+                            aspectMode = next
+                            onSetObjectFit(next.cssFit)
+                            interactionTick++
+                        }
+                        WebControlPill(Icons.Rounded.ScreenRotation, "Rotate", accent = accentColor) {
+                            haptics.tap()
+                            activity?.let { act ->
+                                val cur = act.resources.configuration.orientation
+                                act.requestedOrientation = if (cur == Configuration.ORIENTATION_LANDSCAPE) {
+                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                }
+                            }
+                            interactionTick++
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun MiniOverlayIcon(
+private fun WebControlPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tint: Color,
-    contentDescription: String,
+    label: String,
+    accent: Color = OverlayScrimInk,
     onClick: () -> Unit
 ) {
-    Box(
+    Row(
         modifier = Modifier
-            .size(36.dp)
+            .ronnyPressScale()
             .clip(RoundedCornerShape(18.dp))
-            .background(OverlayScrimInk.copy(alpha = 0.08f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+            .background(OverlayScrimInk.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(19.dp))
+        Icon(icon, label, tint = accent, modifier = Modifier.size(18.dp))
+        Text(label, color = OverlayScrimInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 private class GestureInterceptFrameLayout(
     context: Context,
     private val isLockedProvider: () -> Boolean,
+    private val onSingleTap: () -> Unit,
     private val onDoubleTapSide: (Boolean) -> Unit,
     private val onVerticalDragStart: (Boolean) -> Float,
     private val onVerticalDragUpdate: (Boolean, Float) -> Unit,
@@ -378,6 +628,11 @@ private class GestureInterceptFrameLayout(
     private val gestureDetector = GestureDetector(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                onSingleTap()
+                return true
+            }
+
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (isLockedProvider()) return true
                 val w = width.toFloat().coerceAtLeast(1f)
@@ -394,6 +649,7 @@ private class GestureInterceptFrameLayout(
     )
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        // Intercept all gestures so Ronny's unified fullscreen overlay owns every tap/swipe cleanly
         if (isLockedProvider()) return true
         gestureDetector.onTouchEvent(ev)
         when (ev.actionMasked) {
@@ -418,40 +674,50 @@ private class GestureInterceptFrameLayout(
                 }
             }
         }
-        return false
+        return true
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (isLockedProvider()) return true
-        if (dragMode == 1) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
+        if (isLockedProvider()) {
+            gestureDetector.onTouchEvent(event)
+            return true
+        }
+        gestureDetector.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                if (dragMode == 0) {
+                    val dx = abs(event.x - downX)
+                    val dy = abs(event.y - downY)
+                    if (dy > touchSlop * 2 && dy > dx * 1.4f) {
+                        dragMode = 1
+                        dragIsLeft = downX < width * 0.5f
+                        dragStartLevel = onVerticalDragStart(dragIsLeft)
+                    } else if (dx > touchSlop * 2.5 && dx > dy * 1.6f) {
+                        dragMode = 2
+                        onHorizontalDragStart()
+                    }
+                }
+                if (dragMode == 1) {
                     val h = height.toFloat().coerceAtLeast(400f)
                     val delta = (downY - event.y) / (h * 0.65f)
                     onVerticalDragUpdate(dragIsLeft, dragStartLevel + delta)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    dragMode = 0
-                    onVerticalDragEnd()
-                }
-            }
-            return true
-        }
-        if (dragMode == 2) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
+                } else if (dragMode == 2) {
                     val w = width.toFloat().coerceAtLeast(400f)
                     val fraction = (event.x - downX) / w
                     lastHorizontalDeltaMs = (fraction * 120_000f).toLong()
                     onHorizontalDragUpdate(lastHorizontalDeltaMs)
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (dragMode == 1) {
+                    dragMode = 0
+                    onVerticalDragEnd()
+                } else if (dragMode == 2) {
                     dragMode = 0
                     onHorizontalDragEnd(lastHorizontalDeltaMs)
                 }
             }
-            return true
         }
-        return gestureDetector.onTouchEvent(event) || super.onTouchEvent(event)
+        return true
     }
 }

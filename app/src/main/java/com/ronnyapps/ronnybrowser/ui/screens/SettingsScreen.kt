@@ -487,6 +487,13 @@ fun SettingsScreen(
                         )
                         HorizontalDivider(color = ext.borderSubtle)
                         SettingSwitchItem(
+                            title = "Show Video Thumbnails",
+                            subtitle = "OFF by default for discreet Private Vault cards; use the Vault eye icon anytime",
+                            checked = settings.showVaultThumbnails,
+                            onCheckedChange = { v -> scope.launch { repo.setShowVaultThumbnails(v) } }
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
                             title = "Discreet Download Notifications",
                             subtitle = "Hides video titles & filenames on the notification shade",
                             checked = settings.discreetNotifications,
