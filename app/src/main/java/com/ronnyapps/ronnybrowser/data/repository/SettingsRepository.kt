@@ -181,7 +181,10 @@ data class BrowserSettings(
     val passcodeSaltBase64: String = "",
     val passcodeHashHex: String = "",
     val passcodeScope: PasscodeScope = PasscodeScope.VAULT_ONLY,
-    val biometricUnlockEnabled: Boolean = true
+    val biometricUnlockEnabled: Boolean = true,
+    // Polish & Privacy
+    val tactileHapticsEnabled: Boolean = true,
+    val hideRecentsContent: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -206,6 +209,8 @@ class SettingsRepository(private val context: Context) {
         val PASSCODE_HASH = stringPreferencesKey("passcode_hash_hex")
         val PASSCODE_SCOPE = stringPreferencesKey("passcode_scope")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_unlock_enabled")
+        val TACTILE_HAPTICS = booleanPreferencesKey("tactile_haptics_enabled")
+        val HIDE_RECENTS_CONTENT = booleanPreferencesKey("hide_recents_content")
     }
 
     val settingsFlow: Flow<BrowserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -232,7 +237,9 @@ class SettingsRepository(private val context: Context) {
             passcodeHashHex = prefs[Keys.PASSCODE_HASH].orEmpty(),
             passcodeScope = prefs[Keys.PASSCODE_SCOPE]?.let { runCatching { PasscodeScope.valueOf(it) }.getOrNull() }
                 ?: PasscodeScope.VAULT_ONLY,
-            biometricUnlockEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: true
+            biometricUnlockEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: true,
+            tactileHapticsEnabled = prefs[Keys.TACTILE_HAPTICS] ?: true,
+            hideRecentsContent = prefs[Keys.HIDE_RECENTS_CONTENT] ?: true
         )
     }
 
@@ -276,6 +283,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setBiometricUnlockEnabled(enabled: Boolean) = edit {
         it[Keys.BIOMETRIC_ENABLED] = enabled
+    }
+
+    suspend fun setTactileHapticsEnabled(enabled: Boolean) = edit {
+        it[Keys.TACTILE_HAPTICS] = enabled
+    }
+
+    suspend fun setHideRecentsContent(enabled: Boolean) = edit {
+        it[Keys.HIDE_RECENTS_CONTENT] = enabled
     }
 
     suspend fun toggleSiteAdBlock(host: String) = edit { prefs ->

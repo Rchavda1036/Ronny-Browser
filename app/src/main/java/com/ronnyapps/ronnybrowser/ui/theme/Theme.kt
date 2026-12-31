@@ -1,11 +1,13 @@
 package com.ronnyapps.ronnybrowser.ui.theme
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -69,21 +71,26 @@ fun contrastInkFor(background: Color): Color {
 fun RonnyBrowserTheme(
     themeId: AppThemeId,
     accentPreset: AccentPreset,
+    tactileHapticsEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val bg = Color(themeId.backgroundHex)
-    val surf = Color(themeId.surfaceHex)
-    val surfContainer = Color(themeId.surfaceContainerHex)
-    val surfHigh = Color(themeId.surfaceHighHex)
-    val onBg = Color(themeId.onBackgroundHex)
-    val onSurfVar = Color(themeId.onSurfaceVariantHex)
-    val outline = Color(themeId.outlineHex)
+    // Smooth 360ms crossfades on theme / accent changes
+    val bg by animateColorAsState(Color(themeId.backgroundHex), RonnyMotion.ColorCrossfade, label = "theme_bg")
+    val surf by animateColorAsState(Color(themeId.surfaceHex), RonnyMotion.ColorCrossfade, label = "theme_surf")
+    val surfContainer by animateColorAsState(Color(themeId.surfaceContainerHex), RonnyMotion.ColorCrossfade, label = "theme_surf_c")
+    val surfHigh by animateColorAsState(Color(themeId.surfaceHighHex), RonnyMotion.ColorCrossfade, label = "theme_surf_h")
+    val onBg by animateColorAsState(Color(themeId.onBackgroundHex), RonnyMotion.ColorCrossfade, label = "theme_on_bg")
+    val onSurfVar by animateColorAsState(Color(themeId.onSurfaceVariantHex), RonnyMotion.ColorCrossfade, label = "theme_on_sv")
+    val outline by animateColorAsState(Color(themeId.outlineHex), RonnyMotion.ColorCrossfade, label = "theme_out")
     val outlineVar = if (themeId.isDark) onBg.copy(alpha = 0.08f) else onBg.copy(alpha = 0.09f)
 
-    val primary = if (themeId.isDark) Color(accentPreset.darkPrimaryHex) else Color(accentPreset.lightPrimaryHex)
+    val rawPrimary = if (themeId.isDark) Color(accentPreset.darkPrimaryHex) else Color(accentPreset.lightPrimaryHex)
+    val primary by animateColorAsState(rawPrimary, RonnyMotion.ColorCrossfade, label = "theme_primary")
     val onPrimary = contrastInkFor(primary)
-    val secondary = Color(accentPreset.secondaryHex)
+    val secondary by animateColorAsState(Color(accentPreset.secondaryHex), RonnyMotion.ColorCrossfade, label = "theme_sec")
     val onSecondary = contrastInkFor(secondary)
+
+    val haptics = rememberRonnyHaptics(enabled = tactileHapticsEnabled)
 
     val colorScheme = if (themeId.isDark) {
         darkColorScheme(
@@ -151,7 +158,10 @@ fun RonnyBrowserTheme(
         warningAccent = if (themeId.isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
     )
 
-    CompositionLocalProvider(LocalRonnyColors provides extended) {
+    CompositionLocalProvider(
+        LocalRonnyColors provides extended,
+        LocalRonnyHaptics provides haptics
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = RonnyTypography,

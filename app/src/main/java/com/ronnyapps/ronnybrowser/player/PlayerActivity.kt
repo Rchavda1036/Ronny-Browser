@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,8 +71,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -86,19 +89,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -123,7 +127,11 @@ import com.ronnyapps.ronnybrowser.data.repository.BrowserSettings
 import com.ronnyapps.ronnybrowser.media.DetectedMedia
 import com.ronnyapps.ronnybrowser.media.MediaHttpClient
 import com.ronnyapps.ronnybrowser.media.MediaKind
+import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
+import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
 import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
+import com.ronnyapps.ronnybrowser.ui.theme.rememberRonnyHaptics
+import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -151,7 +159,9 @@ class PlayerActivity : ComponentActivity() {
     private var mediaSession: MediaSession? = null
     private var videoAspectRatio: Float = 16f / 9f
     private var isInPip by mutableStateOf(false)
+    private var showPrivacyCurtain by mutableStateOf(false)
     private var backgroundAudioEnabled = true
+    private var hideRecentsSetting = true
 
     private var sourceUrl: String = ""
     private var videoTitle: String = "Video"
@@ -193,6 +203,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyRecentsPrivacyFlags(true)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
@@ -248,57 +259,115 @@ class PlayerActivity : ComponentActivity() {
             val allDownloads by app.downloadEngine.allDownloads.collectAsState()
             val scope = rememberCoroutineScope()
             backgroundAudioEnabled = settings.backgroundAudioPlayback
+            hideRecentsSetting = settings.hideRecentsContent
             val accentColor = Color(settings.accentPreset.darkPrimaryHex)
+            val haptics = rememberRonnyHaptics(enabled = settings.tactileHapticsEnabled)
+
+            SideEffect {
+                applyRecentsPrivacyFlags(settings.hideRecentsContent)
+            }
+
+            DisposableEffect(lifecycle, settings.hideRecentsContent) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                            if (settings.hideRecentsContent && !isInPip) {
+                                showPrivacyCurtain = true
+                            }
+                        }
+                        Lifecycle.Event.ON_RESUME -> {
+                            showPrivacyCurtain = false
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycle.addObserver(observer)
+                onDispose { lifecycle.removeObserver(observer) }
+            }
 
             val matchingDl = remember(allDownloads, sourceUrl) {
                 if (isLocalFile) null else allDownloads.firstOrNull { it.sourceUrl == sourceUrl }
             }
 
-            PlayerScreen(
-                player = player,
-                title = videoTitle,
-                isLocal = isLocalFile,
-                isInPip = isInPip,
-                seekIntervalSec = settings.seekIntervalSeconds,
-                backgroundAudioOn = settings.backgroundAudioPlayback,
-                accentColor = accentColor,
-                downloadStatus = matchingDl?.downloadStatus,
-                downloadProgress = matchingDl?.progress ?: 0f,
-                onBack = { finish() },
-                onEnterPip = { enterPip() },
-                onToggleBackgroundAudio = {
-                    scope.launch {
-                        app.settingsRepository.setBackgroundAudioPlayback(!settings.backgroundAudioPlayback)
-                    }
-                },
-                onToggleOrientation = { toggleManualOrientation() },
-                onAdjustBrightness = { level -> setWindowBrightness(level) },
-                getWindowBrightness = { getWindowBrightness() },
-                onDownloadRemote = {
-                    if (matchingDl == null || matchingDl.downloadStatus == DownloadStatus.FAILED) {
-                        val kind = when {
-                            isHlsHint || sourceUrl.lowercase().contains(".m3u8") -> MediaKind.HLS
-                            sourceUrl.lowercase().contains(".mpd") -> MediaKind.DASH
-                            else -> MediaKind.VIDEO_DIRECT
+            CompositionLocalProvider(LocalRonnyHaptics provides haptics) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    PlayerScreen(
+                        player = player,
+                        title = videoTitle,
+                        isLocal = isLocalFile,
+                        isInPip = isInPip,
+                        seekIntervalSec = settings.seekIntervalSeconds,
+                        backgroundAudioOn = settings.backgroundAudioPlayback,
+                        accentColor = accentColor,
+                        downloadStatus = matchingDl?.downloadStatus,
+                        downloadProgress = matchingDl?.progress ?: 0f,
+                        onBack = { finish() },
+                        onEnterPip = { enterPip() },
+                        onToggleBackgroundAudio = {
+                            scope.launch {
+                                app.settingsRepository.setBackgroundAudioPlayback(!settings.backgroundAudioPlayback)
+                            }
+                        },
+                        onToggleOrientation = { toggleManualOrientation() },
+                        onAdjustBrightness = { level -> setWindowBrightness(level) },
+                        getWindowBrightness = { getWindowBrightness() },
+                        onDownloadRemote = {
+                            if (matchingDl == null || matchingDl.downloadStatus == DownloadStatus.FAILED) {
+                                val kind = when {
+                                    isHlsHint || sourceUrl.lowercase().contains(".m3u8") -> MediaKind.HLS
+                                    sourceUrl.lowercase().contains(".mpd") -> MediaKind.DASH
+                                    else -> MediaKind.VIDEO_DIRECT
+                                }
+                                val detected = DetectedMedia(
+                                    url = sourceUrl,
+                                    title = videoTitle,
+                                    pageUrl = pageUrl,
+                                    kind = kind,
+                                    mimeType = if (kind == MediaKind.HLS) "application/vnd.apple.mpegurl" else "video/mp4",
+                                    extension = if (kind == MediaKind.HLS) "m3u8" else "mp4",
+                                    headers = headers
+                                )
+                                app.downloadEngine.enqueue(detected)
+                                haptics.confirm()
+                                Toast.makeText(this@PlayerActivity, "Downloading to Private Vault", Toast.LENGTH_SHORT).show()
+                            } else if (matchingDl.downloadStatus == DownloadStatus.COMPLETED) {
+                                Toast.makeText(this@PlayerActivity, "Already saved in Private Vault", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(this@PlayerActivity, "Download already in progress", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                        val detected = DetectedMedia(
-                            url = sourceUrl,
-                            title = videoTitle,
-                            pageUrl = pageUrl,
-                            kind = kind,
-                            mimeType = if (kind == MediaKind.HLS) "application/vnd.apple.mpegurl" else "video/mp4",
-                            extension = if (kind == MediaKind.HLS) "m3u8" else "mp4",
-                            headers = headers
+                    )
+
+                    if (showPrivacyCurtain && settings.hideRecentsContent && !isInPip) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(1000f)
+                                .background(Color.Black)
                         )
-                        app.downloadEngine.enqueue(detected)
-                        Toast.makeText(this, "Downloading to Private Vault", Toast.LENGTH_SHORT).show()
-                    } else if (matchingDl.downloadStatus == DownloadStatus.COMPLETED) {
-                        Toast.makeText(this, "Already saved in Private Vault", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this, "Download already in progress", Toast.LENGTH_SHORT).show()
                     }
                 }
-            )
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && hideRecentsSetting && !isInPip) {
+            showPrivacyCurtain = true
+        } else if (hasFocus) {
+            showPrivacyCurtain = false
+        }
+    }
+
+    private fun applyRecentsPrivacyFlags(hideInRecents: Boolean) {
+        if (hideInRecents) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!hideInRecents)
         }
     }
 
@@ -353,6 +422,7 @@ class PlayerActivity : ComponentActivity() {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(rational)
                 .build()
+            showPrivacyCurtain = false
             runCatching { enterPictureInPictureMode(params) }
         }
     }
@@ -363,7 +433,11 @@ class PlayerActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPip = isInPictureInPictureMode
-        if (!isInPictureInPictureMode) hideSystemBars()
+        if (isInPictureInPictureMode) {
+            showPrivacyCurtain = false
+        } else {
+            hideSystemBars()
+        }
     }
 
     override fun onStop() {
@@ -413,7 +487,7 @@ private fun PlayerScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalRonnyHaptics.current
     val scope = rememberCoroutineScope()
     val onAccent = remember(accentColor) { contrastInkFor(accentColor) }
 
@@ -441,6 +515,7 @@ private fun PlayerScreen(
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var isSeekingSlider by remember { mutableStateOf(false) }
     var sliderValue by remember { mutableFloatStateOf(0f) }
+    var lastScrubTickSec by remember { mutableLongStateOf(-1L) }
 
     var lastTapWasForward by remember { mutableStateOf<Boolean?>(null) }
     var accumulatedSeek by remember { mutableIntStateOf(0) }
@@ -511,7 +586,7 @@ private fun PlayerScreen(
             .coerceIn(0L, player.duration.coerceAtLeast(player.currentPosition + 10_000L))
         player.seekTo(target)
         currentPos = target
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.tick()
 
         if (lastTapWasForward == forward && doubleTapHud.visible) {
             accumulatedSeek += seekIntervalSec
@@ -530,12 +605,14 @@ private fun PlayerScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .onSizeChanged { containerSize = it }
     ) {
+        val isTablet = maxWidth >= 600.dp
+
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -562,8 +639,8 @@ private fun PlayerScreen(
                             onDoubleTap = { offset ->
                                 if (isLocked) return@detectTapGestures
                                 val w = containerSize.width.toFloat().coerceAtLeast(1f)
-                                if (offset.x < w * 0.45f) triggerDoubleTapSeek(false)
-                                else if (offset.x > w * 0.55f) triggerDoubleTapSeek(true)
+                                if (offset.x < w * 0.44f) triggerDoubleTapSeek(false)
+                                else if (offset.x > w * 0.56f) triggerDoubleTapSeek(true)
                                 else if (player.isPlaying) player.pause() else player.play()
                             }
                         )
@@ -609,6 +686,7 @@ private fun PlayerScreen(
                                         onDragStart = {
                                             scrubStartPos = player.currentPosition
                                             scrubTargetPos = scrubStartPos
+                                            lastScrubTickSec = scrubStartPos / 5000L
                                             dragAccumulatedDelta = 0f
                                             scrubHud = ScrubHudState(true, 0L, scrubStartPos, duration)
                                         },
@@ -620,6 +698,11 @@ private fun PlayerScreen(
                                             val deltaMs = ((dragAccumulatedDelta / w) * maxScrubMs).toLong()
                                             scrubTargetPos = (scrubStartPos + deltaMs)
                                                 .coerceIn(0L, duration.coerceAtLeast(0L))
+                                            val bucket = scrubTargetPos / 5000L
+                                            if (bucket != lastScrubTickSec) {
+                                                lastScrubTickSec = bucket
+                                                haptics.tick()
+                                            }
                                             scrubHud = ScrubHudState(
                                                 true,
                                                 scrubTargetPos - scrubStartPos,
@@ -641,23 +724,25 @@ private fun PlayerScreen(
         }
 
         if (!isInPip) {
-            DoubleTapRippleHud(state = doubleTapHud, accentColor = accentColor)
+            DoubleTapRippleHud(state = doubleTapHud, accentColor = accentColor, isTablet = isTablet)
             VerticalAdjustHud(
                 state = verticalHud,
                 accentColor = accentColor,
+                isTablet = isTablet,
                 modifier = Modifier
                     .align(
                         if (verticalHud.type == HudAdjustType.BRIGHTNESS) Alignment.CenterEnd
                         else Alignment.CenterStart
                     )
-                    .padding(horizontal = 32.dp)
+                    .padding(horizontal = if (isTablet) 48.dp else 32.dp)
             )
             ScrubPreviewHud(
                 state = scrubHud,
                 accentColor = accentColor,
+                isTablet = isTablet,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(bottom = 84.dp)
+                    .padding(bottom = if (isTablet) 112.dp else 84.dp)
             )
         }
 
@@ -665,7 +750,7 @@ private fun PlayerScreen(
             CircularProgressIndicator(
                 color = accentColor,
                 strokeWidth = 3.dp,
-                modifier = Modifier.align(Alignment.Center).size(52.dp)
+                modifier = Modifier.align(Alignment.Center).size(if (isTablet) 62.dp else 52.dp)
             )
         }
 
@@ -687,6 +772,7 @@ private fun PlayerScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
+                            haptics.tap()
                             errorMessage = null
                             player.prepare()
                             player.play()
@@ -699,20 +785,21 @@ private fun PlayerScreen(
         if (isLocked && !isInPip) {
             AnimatedVisibility(
                 visible = controlsVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(RonnyMotion.HudFade),
+                exit = fadeOut(RonnyMotion.HudFade),
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 24.dp)
             ) {
                 Row(
                     modifier = Modifier
+                        .ronnyPressScale()
                         .clip(RoundedCornerShape(24.dp))
                         .background(PlayerScrimBg)
                         .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
                         .clickable {
+                            haptics.tap()
                             isLocked = false
                             controlsVisible = true
                             interactionTick++
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -726,35 +813,34 @@ private fun PlayerScreen(
 
         AnimatedVisibility(
             visible = controlsVisible && !isLocked && !isInPip,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(RonnyMotion.HudFade),
+            exit = fadeOut(RonnyMotion.HudFade),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Top Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
                         .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = if (isTablet) 20.dp else 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { haptics.tap(); onBack() }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = PlayerScrimInk)
                     }
                     Text(
                         text = title,
                         color = PlayerScrimInk,
-                        fontSize = 16.sp,
+                        fontSize = if (isTablet) 18.sp else 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).basicMarquee().padding(end = 8.dp)
                     )
                     if (subtitleOptions.isNotEmpty()) {
-                        IconButton(onClick = { subtitlesSheetOpen = true }) {
+                        IconButton(onClick = { haptics.tap(); subtitlesSheetOpen = true }) {
                             Icon(
                                 if (subtitlesEnabled) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
                                 "Subtitles",
@@ -763,6 +849,7 @@ private fun PlayerScreen(
                         }
                     }
                     IconButton(onClick = {
+                        haptics.tap()
                         onToggleBackgroundAudio()
                         Toast.makeText(
                             context,
@@ -789,7 +876,7 @@ private fun PlayerScreen(
                                     )
                                 }
                             }
-                            DownloadStatus.COMPLETED -> IconButton(onClick = onDownloadRemote) {
+                            DownloadStatus.COMPLETED -> IconButton(onClick = { haptics.tap(); onDownloadRemote() }) {
                                 Icon(Icons.Rounded.CheckCircle, "Saved in Vault", tint = Color(0xFF34D399))
                             }
                             else -> IconButton(onClick = { onDownloadRemote(); interactionTick++ }) {
@@ -797,43 +884,55 @@ private fun PlayerScreen(
                             }
                         }
                     }
-                    IconButton(onClick = onEnterPip) {
+                    IconButton(onClick = { haptics.tap(); onEnterPip() }) {
                         Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = PlayerScrimInk)
                     }
                 }
 
-                // Center Play / Seek Controls
+                // Center Play / Seek Controls (proportionally scaled on tablets)
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(36.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isTablet) 56.dp else 36.dp)
                 ) {
                     IconButton(
                         onClick = { triggerDoubleTapSeek(false); interactionTick++ },
-                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color(0x66000000))
+                        modifier = Modifier
+                            .ronnyPressScale()
+                            .size(if (isTablet) 68.dp else 56.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x66000000))
                     ) {
-                        Icon(Icons.Rounded.Replay10, "Rewind", tint = PlayerScrimInk, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.Replay10, "Rewind", tint = PlayerScrimInk, modifier = Modifier.size(if (isTablet) 36.dp else 30.dp))
                     }
                     IconButton(
                         onClick = {
+                            haptics.tap()
                             if (player.isPlaying) player.pause() else player.play()
                             interactionTick++
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         },
-                        modifier = Modifier.size(74.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.94f))
+                        modifier = Modifier
+                            .ronnyPressScale(0.92f)
+                            .size(if (isTablet) 88.dp else 74.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.94f))
                     ) {
                         Icon(
                             if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             if (isPlaying) "Pause" else "Play",
                             tint = onAccent,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(if (isTablet) 48.dp else 40.dp)
                         )
                     }
                     IconButton(
                         onClick = { triggerDoubleTapSeek(true); interactionTick++ },
-                        modifier = Modifier.size(56.dp).clip(CircleShape).background(Color(0x66000000))
+                        modifier = Modifier
+                            .ronnyPressScale()
+                            .size(if (isTablet) 68.dp else 56.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x66000000))
                     ) {
-                        Icon(Icons.Rounded.Forward10, "Forward", tint = PlayerScrimInk, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Rounded.Forward10, "Forward", tint = PlayerScrimInk, modifier = Modifier.size(if (isTablet) 36.dp else 30.dp))
                     }
                 }
 
@@ -844,7 +943,7 @@ private fun PlayerScreen(
                         .align(Alignment.BottomCenter)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = if (isTablet) 32.dp else 16.dp, vertical = 14.dp)
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -852,10 +951,10 @@ private fun PlayerScreen(
                                 if (isSeekingSlider) (sliderValue * duration).toLong() else currentPos
                             ),
                             color = PlayerScrimInk,
-                            fontSize = 12.sp,
+                            fontSize = if (isTablet) 13.5.sp else 12.sp,
                             fontWeight = FontWeight.Medium
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(12.dp))
                         val displayProgress = if (duration > 0L) {
                             if (isSeekingSlider) sliderValue else (currentPos.toFloat() / duration).coerceIn(0f, 1f)
                         } else 0f
@@ -867,6 +966,7 @@ private fun PlayerScreen(
                                 interactionTick++
                             },
                             onValueChangeFinished = {
+                                haptics.tick()
                                 val target = (sliderValue * duration).toLong()
                                 player.seekTo(target)
                                 currentPos = target
@@ -879,27 +979,28 @@ private fun PlayerScreen(
                             ),
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(12.dp))
                         Text(
                             FormatUtils.formatDuration(duration),
                             color = PlayerScrimInk.copy(alpha = 0.8f),
-                            fontSize = 12.sp
+                            fontSize = if (isTablet) 13.5.sp else 12.sp
                         )
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ControlPillButton(Icons.Rounded.LockOpen, "Lock") {
+                            haptics.tap()
                             isLocked = true
                             controlsVisible = true
                             interactionTick++
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
                         Box {
                             ControlPillButton(Icons.Rounded.Speed, "${playbackSpeed}x") {
+                                haptics.tap()
                                 speedMenuOpen = true
                                 interactionTick++
                             }
@@ -918,6 +1019,7 @@ private fun PlayerScreen(
                                             )
                                         },
                                         onClick = {
+                                            haptics.tick()
                                             playbackSpeed = spd
                                             player.setPlaybackSpeed(spd)
                                             speedMenuOpen = false
@@ -928,10 +1030,12 @@ private fun PlayerScreen(
                             }
                         }
                         ControlPillButton(Icons.Rounded.AspectRatio, aspectMode.label) {
+                            haptics.tick()
                             aspectMode = AspectMode.entries[(aspectMode.ordinal + 1) % AspectMode.entries.size]
                             interactionTick++
                         }
                         ControlPillButton(Icons.Rounded.ScreenRotation, "Rotate", accent = accentColor) {
+                            haptics.tap()
                             onToggleOrientation()
                             interactionTick++
                         }
@@ -944,6 +1048,7 @@ private fun PlayerScreen(
     if (subtitlesSheetOpen) {
         ModalBottomSheet(
             onDismissRequest = { subtitlesSheetOpen = false },
+            sheetMaxWidth = 480.dp,
             containerColor = Color(0xFF12141C),
             contentColor = PlayerScrimInk
         ) {
@@ -957,6 +1062,7 @@ private fun PlayerScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
+                            haptics.tick()
                             subtitlesEnabled = false
                             selectedSubtitleIndex = -1
                             player.trackSelectionParameters = player.trackSelectionParameters
@@ -975,6 +1081,7 @@ private fun PlayerScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
+                                haptics.tick()
                                 subtitlesEnabled = true
                                 selectedSubtitleIndex = idx
                                 val group = player.currentTracks.groups.getOrNull(opt.groupIndex)
@@ -1007,6 +1114,7 @@ private fun ControlPillButton(
 ) {
     Row(
         modifier = Modifier
+            .ronnyPressScale()
             .clip(RoundedCornerShape(18.dp))
             .background(PlayerScrimInk.copy(alpha = 0.12f))
             .clickable(onClick = onClick)

@@ -1,8 +1,5 @@
 package com.ronnyapps.ronnybrowser.ui.screens
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -56,6 +52,7 @@ import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
 import com.ronnyapps.ronnybrowser.data.local.BookmarkEntity
 import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 
 /**
  * Minimal, flagship Chrome / Aloha-style Start Page:
@@ -88,7 +85,7 @@ fun HomePage(
             .background(bgBase)
     ) {
         val columns = when {
-            maxWidth >= 900.dp -> 6
+            maxWidth >= 840.dp -> 6
             maxWidth >= 600.dp -> 5
             else -> 4
         }
@@ -102,10 +99,10 @@ fun HomePage(
         ) {
             item {
                 Column(
-                    modifier = Modifier.widthIn(max = 600.dp),
+                    modifier = Modifier.widthIn(max = 640.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    RonnyBrandBadge(size = 76.dp)
+                    RonnyBrandBadge(size = 82.dp)
                     Spacer(Modifier.height(16.dp))
                     Text(
                         text = if (isIncognito) "Private Mode" else "Ronny Browser",
@@ -135,7 +132,7 @@ fun HomePage(
 
                     Spacer(Modifier.height(30.dp))
 
-                    // Sleek elevated borderless Search Pill
+                    // Sleek elevated borderless Search Pill (maxWidth = 640.dp)
                     Surface(
                         color = cardBg,
                         shape = RoundedCornerShape(28.dp),
@@ -143,6 +140,7 @@ fun HomePage(
                         shadowElevation = if (ext.isDark) 0.dp else 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .widthIn(max = 640.dp)
                             .height(56.dp)
                             .clip(RoundedCornerShape(28.dp))
                             .clickable(onClick = onFocusSearch)
@@ -171,7 +169,7 @@ fun HomePage(
 
                     Spacer(Modifier.height(38.dp))
 
-                    // Minimal 4-column Speed Dial with real high-res favicons
+                    // Minimal Speed Dial with real high-res favicons & ronnyPressScale()
                     val tiles: List<BookmarkEntity?> = speedDial + listOf(null)
                     val rows = tiles.chunked(columns)
                     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -277,17 +275,11 @@ private fun SpeedDialTile(
     val faviconUrl = remember(host) {
         if (host.isNotBlank()) "https://www.google.com/s2/favicons?sz=128&domain=$host" else ""
     }
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "dial_scale"
-    )
     val ext = LocalRonnyColors.current
 
     Column(
         modifier = modifier
-            .scale(scale)
+            .ronnyPressScale()
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
                 onClick = onClick,

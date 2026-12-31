@@ -91,6 +91,20 @@ object SmartUrlUtils {
         }
     }
 
+    fun isGoogleSearchUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return try {
+            val uri = Uri.parse(url)
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+            val isGoogle = host == "google.com" ||
+                Regex("^(?:[a-z0-9-]+\\.)?google\\.(?:[a-z]{2,3})(?:\\.[a-z]{2})?$").matches(host)
+            val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+            isGoogle && (path == "/search" || path.startsWith("/search/"))
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun extractHost(url: String?): String {
         if (url.isNullOrBlank() || isHomeUrl(url)) return ""
         return try {

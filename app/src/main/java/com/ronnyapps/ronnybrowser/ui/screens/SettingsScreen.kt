@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -68,7 +71,9 @@ import com.ronnyapps.ronnybrowser.data.repository.BrowserSettings
 import com.ronnyapps.ronnybrowser.data.repository.PasscodeScope
 import com.ronnyapps.ronnybrowser.security.PasscodeManager
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
+import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import kotlinx.coroutines.launch
 
 @Composable
@@ -81,6 +86,7 @@ fun SettingsScreen(
     val app = context.applicationContext as RonnyBrowserApp
     val repo = app.settingsRepository
     val ext = LocalRonnyColors.current
+    val haptics = LocalRonnyHaptics.current
     val scope = rememberCoroutineScope()
 
     var vaultSize by remember { mutableStateOf(0L) }
@@ -151,365 +157,412 @@ fun SettingsScreen(
             )
         }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f).navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // 1. General (incl. Keep Google SafeSearch Off!)
-            item {
-                SettingsGroupCard("General") {
-                    SettingRowItem(
-                        title = "Search Engine",
-                        subtitle = "Google (Default, private, zero telemetry)"
-                    )
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingSwitchItem(
-                        title = "Keep Google SafeSearch Off",
-                        subtitle = "Automatically ensures safe=off on Google Search URLs",
-                        checked = settings.keepGoogleSafeSearchOff,
-                        onCheckedChange = { v -> scope.launch { repo.setKeepGoogleSafeSearchOff(v) } }
-                    )
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingRowItem(
-                        title = "Home Page",
-                        subtitle = settings.homePageUrl,
-                        onClick = { showHomeDialog = true }
-                    )
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingSwitchItem(
-                        title = "Ad & Tracker Blocker",
-                        subtitle = "Strips popups, ad overlays, and redirect traps",
-                        checked = settings.adBlockEnabled,
-                        onCheckedChange = { v -> scope.launch { repo.setAdBlockEnabled(v) } }
-                    )
-                    if (settings.adBlockWhitelistedHosts.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                // 1. General (incl. Keep Google SafeSearch Off!)
+                item {
+                    SettingsGroupCard("General") {
+                        SettingRowItem(
+                            title = "Search Engine",
+                            subtitle = "Google (Default, private, zero telemetry)"
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
+                            title = "Keep Google SafeSearch Off",
+                            subtitle = "Automatically ensures safe=off on Google Search URLs",
+                            checked = settings.keepGoogleSafeSearchOff,
+                            onCheckedChange = { v -> scope.launch { repo.setKeepGoogleSafeSearchOff(v) } }
+                        )
                         HorizontalDivider(color = ext.borderSubtle)
                         SettingRowItem(
-                            title = "Reset Site Exceptions",
-                            subtitle = "${settings.adBlockWhitelistedHosts.size} whitelisted site(s)",
-                            onClick = {
-                                scope.launch { repo.clearAdBlockWhitelist() }
-                                Toast.makeText(context, "Cleared ad-blocker whitelist", Toast.LENGTH_SHORT).show()
-                            }
+                            title = "Home Page",
+                            subtitle = settings.homePageUrl,
+                            onClick = { showHomeDialog = true }
                         )
-                    }
-                }
-            }
-
-            // 2. Appearance — 10 Curated Themes + 8 Accent Colors
-            item {
-                SettingsGroupCard("Appearance") {
-                    Text(
-                        "Theme (10 Curated Themes)",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
-                    )
-                    val themeRows = AppThemeId.entries.chunked(2)
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        themeRows.forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                pair.forEach { theme ->
-                                    val selected = settings.themeId == theme
-                                    ThemeSwatchCard(
-                                        theme = theme,
-                                        selected = selected,
-                                        accentRing = ext.accentPrimary,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { scope.launch { repo.setThemeId(theme) } }
-                                    )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
+                            title = "Ad & Tracker Blocker",
+                            subtitle = "Strips popups, ad overlays, and redirect traps",
+                            checked = settings.adBlockEnabled,
+                            onCheckedChange = { v -> scope.launch { repo.setAdBlockEnabled(v) } }
+                        )
+                        if (settings.adBlockWhitelistedHosts.isNotEmpty()) {
+                            HorizontalDivider(color = ext.borderSubtle)
+                            SettingRowItem(
+                                title = "Reset Site Exceptions",
+                                subtitle = "${settings.adBlockWhitelistedHosts.size} whitelisted site(s)",
+                                onClick = {
+                                    scope.launch { repo.clearAdBlockWhitelist() }
+                                    Toast.makeText(context, "Cleared ad-blocker whitelist", Toast.LENGTH_SHORT).show()
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
-                            }
+                            )
                         }
                     }
+                }
 
-                    HorizontalDivider(color = ext.borderSubtle)
-
-                    Text(
-                        "Accent Color",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)
-                    )
-                    val accentRows = AccentPreset.entries.chunked(4)
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        accentRows.forEach { row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                row.forEach { preset ->
-                                    val selected = settings.accentPreset == preset
-                                    val swatchColor = Color(
-                                        if (settings.themeId.isDark) preset.darkPrimaryHex else preset.lightPrimaryHex
-                                    )
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .width(68.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { scope.launch { repo.setAccentPreset(preset) } }
-                                            .padding(vertical = 4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(swatchColor)
-                                                .border(
-                                                    width = if (selected) 2.5.dp else 1.dp,
-                                                    color = if (selected) MaterialTheme.colorScheme.onBackground else ext.borderSubtle,
-                                                    shape = CircleShape
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (selected) {
-                                                Icon(
-                                                    Icons.Rounded.Check,
-                                                    null,
-                                                    tint = contrastInkFor(swatchColor),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
+                // 2. Appearance — 10 Curated Themes + 8 Accent Colors + Tactile Haptics
+                item {
+                    SettingsGroupCard("Appearance") {
+                        Text(
+                            "Theme (10 Curated Themes)",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)
+                        )
+                        val themeRows = AppThemeId.entries.chunked(2)
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            themeRows.forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { theme ->
+                                        val selected = settings.themeId == theme
+                                        ThemeSwatchCard(
+                                            theme = theme,
+                                            selected = selected,
+                                            accentRing = ext.accentPrimary,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                haptics.tick()
+                                                scope.launch { repo.setThemeId(theme) }
                                             }
-                                        }
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            preset.displayName.substringBefore(' '),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = ext.borderSubtle)
+
+                        Text(
+                            "Accent Color",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)
+                        )
+                        val accentRows = AccentPreset.entries.chunked(4)
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            accentRows.forEach { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    row.forEach { preset ->
+                                        val selected = settings.accentPreset == preset
+                                        val swatchColor = Color(
+                                            if (settings.themeId.isDark) preset.darkPrimaryHex else preset.lightPrimaryHex
+                                        )
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(68.dp)
+                                                .ronnyPressScale(0.92f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    haptics.tick()
+                                                    scope.launch { repo.setAccentPreset(preset) }
+                                                }
+                                                .padding(vertical = 4.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatchColor)
+                                                    .border(
+                                                        width = if (selected) 2.5.dp else 1.dp,
+                                                        color = if (selected) MaterialTheme.colorScheme.onBackground else ext.borderSubtle,
+                                                        shape = CircleShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (selected) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        null,
+                                                        tint = contrastInkFor(swatchColor),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                preset.displayName.substringBefore(' '),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    HorizontalDivider(color = ext.borderSubtle)
-
-                    SettingSwitchItem(
-                        title = "Force Dark Mode on Webpages",
-                        subtitle = "Darkens bright sites while keeping videos & images crisp",
-                        checked = settings.forceDarkWebpages,
-                        onCheckedChange = { v -> scope.launch { repo.setForceDarkWebpages(v) } }
-                    )
-
-                    HorizontalDivider(color = ext.borderSubtle)
-
-                    SettingSwitchItem(
-                        title = "Auto-Hide Top & Bottom Bars",
-                        subtitle = "Hides address & nav bars smoothly while scrolling down",
-                        checked = settings.bottomBarAutoHide,
-                        onCheckedChange = { v -> scope.launch { repo.setBottomBarAutoHide(v) } }
-                    )
-                }
-            }
-
-            // 3. Security & 4-Digit Passcode
-            item {
-                SettingsGroupCard("Security & Passcode") {
-                    SettingSwitchItem(
-                        title = "4-Digit Passcode Lock",
-                        subtitle = if (settings.passcodeEnabled) "Active (${settings.passcodeScope.displayName})"
-                        else "Protect your Private Vault or entire browser with a PIN",
-                        checked = settings.passcodeEnabled,
-                        onCheckedChange = { wantEnable ->
-                            activePasscodeMode = if (wantEnable) PasscodeMode.SETUP else PasscodeMode.DISABLE
-                        }
-                    )
-                    if (settings.passcodeEnabled) {
                         HorizontalDivider(color = ext.borderSubtle)
-                        SettingRowItem(
-                            title = "Change 4-Digit Passcode",
-                            subtitle = "Requires verifying your current PIN",
-                            trailingIcon = Icons.Rounded.Pin,
-                            onClick = { activePasscodeMode = PasscodeMode.CHANGE }
+
+                        SettingSwitchItem(
+                            title = "Force Dark Mode on Webpages",
+                            subtitle = "Darkens bright sites while keeping videos & images crisp",
+                            checked = settings.forceDarkWebpages,
+                            onCheckedChange = { v -> scope.launch { repo.setForceDarkWebpages(v) } }
                         )
+
                         HorizontalDivider(color = ext.borderSubtle)
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Text(
-                                "Lock Scope",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
+
+                        SettingSwitchItem(
+                            title = "Auto-Hide Top & Bottom Bars",
+                            subtitle = "Hides address & nav bars smoothly while scrolling down",
+                            checked = settings.bottomBarAutoHide,
+                            onCheckedChange = { v -> scope.launch { repo.setBottomBarAutoHide(v) } }
+                        )
+
+                        HorizontalDivider(color = ext.borderSubtle)
+
+                        SettingSwitchItem(
+                            title = "Tactile Haptics",
+                            subtitle = "Subtle micro-vibrations on taps, swipes, swatches, and controls",
+                            checked = settings.tactileHapticsEnabled,
+                            leadingIcon = Icons.Rounded.Vibration,
+                            onCheckedChange = { v -> scope.launch { repo.setTactileHapticsEnabled(v) } }
+                        )
+                    }
+                }
+
+                // 3. Security & 4-Digit Passcode
+                item {
+                    SettingsGroupCard("Security & Passcode") {
+                        SettingSwitchItem(
+                            title = "4-Digit Passcode Lock",
+                            subtitle = if (settings.passcodeEnabled) "Active (${settings.passcodeScope.displayName})"
+                            else "Protect your Private Vault or entire browser with a PIN",
+                            checked = settings.passcodeEnabled,
+                            onCheckedChange = { wantEnable ->
+                                activePasscodeMode = if (wantEnable) PasscodeMode.SETUP else PasscodeMode.DISABLE
+                            }
+                        )
+                        if (settings.passcodeEnabled) {
+                            HorizontalDivider(color = ext.borderSubtle)
+                            SettingRowItem(
+                                title = "Change 4-Digit Passcode",
+                                subtitle = "Requires verifying your current PIN",
+                                trailingIcon = Icons.Rounded.Pin,
+                                onClick = { activePasscodeMode = PasscodeMode.CHANGE }
                             )
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PasscodeScope.entries.forEach { s ->
-                                    FilterChip(
-                                        selected = settings.passcodeScope == s,
-                                        onClick = { scope.launch { repo.setPasscodeScope(s) } },
-                                        label = {
-                                            Text(
-                                                if (s == PasscodeScope.VAULT_ONLY) "Private Vault" else "Entire App"
-                                            )
-                                        }
-                                    )
+                            HorizontalDivider(color = ext.borderSubtle)
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Text(
+                                    "Lock Scope",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PasscodeScope.entries.forEach { s ->
+                                        FilterChip(
+                                            selected = settings.passcodeScope == s,
+                                            onClick = {
+                                                haptics.tick()
+                                                scope.launch { repo.setPasscodeScope(s) }
+                                            },
+                                            label = {
+                                                Text(
+                                                    if (s == PasscodeScope.VAULT_ONLY) "Private Vault" else "Entire App"
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        if (biometricSupported) {
-                            HorizontalDivider(color = ext.borderSubtle)
-                            SettingSwitchItem(
-                                title = "Biometric / Fingerprint Unlock",
-                                subtitle = "Quick-unlock using device biometrics",
-                                checked = settings.biometricUnlockEnabled,
-                                leadingIcon = Icons.Rounded.Fingerprint,
-                                onCheckedChange = { v -> scope.launch { repo.setBiometricUnlockEnabled(v) } }
-                            )
+                            if (biometricSupported) {
+                                HorizontalDivider(color = ext.borderSubtle)
+                                SettingSwitchItem(
+                                    title = "Biometric / Fingerprint Unlock",
+                                    subtitle = "Quick-unlock using device biometrics",
+                                    checked = settings.biometricUnlockEnabled,
+                                    leadingIcon = Icons.Rounded.Fingerprint,
+                                    onCheckedChange = { v -> scope.launch { repo.setBiometricUnlockEnabled(v) } }
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // 4. Video Player
-            item {
-                SettingsGroupCard("Video Player") {
-                    Text(
-                        "Double-Tap Seek Interval",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(5, 10, 15).forEach { sec ->
-                            FilterChip(
-                                selected = settings.seekIntervalSeconds == sec,
-                                onClick = { scope.launch { repo.setSeekIntervalSeconds(sec) } },
-                                label = { Text("${sec}s") }
-                            )
+                // 4. Video Player
+                item {
+                    SettingsGroupCard("Video Player") {
+                        Text(
+                            "Double-Tap Seek Interval",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(5, 10, 15).forEach { sec ->
+                                FilterChip(
+                                    selected = settings.seekIntervalSeconds == sec,
+                                    onClick = {
+                                        haptics.tick()
+                                        scope.launch { repo.setSeekIntervalSeconds(sec) }
+                                    },
+                                    label = { Text("${sec}s") }
+                                )
+                            }
                         }
-                    }
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingSwitchItem(
-                        title = "Auto-Open Native Player",
-                        subtitle = "Launch direct video links inside Ronny Media3 Player",
-                        checked = settings.autoOpenNativePlayer,
-                        onCheckedChange = { v -> scope.launch { repo.setAutoOpenNativePlayer(v) } }
-                    )
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingSwitchItem(
-                        title = "Background Audio Playback",
-                        subtitle = "Keep audio playing when switching apps",
-                        checked = settings.backgroundAudioPlayback,
-                        onCheckedChange = { v -> scope.launch { repo.setBackgroundAudioPlayback(v) } }
-                    )
-                }
-            }
-
-            // 5. Downloads & Vault
-            item {
-                SettingsGroupCard("Downloads & Vault") {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Max Concurrent Downloads", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-                            Text("${settings.maxConcurrentDownloads}", color = ext.accentPrimary, fontWeight = FontWeight.Bold)
-                        }
-                        Slider(
-                            value = settings.maxConcurrentDownloads.toFloat(),
-                            onValueChange = { v -> scope.launch { repo.setMaxConcurrentDownloads(v.toInt()) } },
-                            valueRange = 1f..5f,
-                            steps = 3,
-                            colors = SliderDefaults.colors(
-                                thumbColor = ext.accentPrimary,
-                                activeTrackColor = ext.accentPrimary
-                            )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
+                            title = "Auto-Open Native Player",
+                            subtitle = "Launch direct video links inside Ronny Media3 Player",
+                            checked = settings.autoOpenNativePlayer,
+                            onCheckedChange = { v -> scope.launch { repo.setAutoOpenNativePlayer(v) } }
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
+                            title = "Background Audio Playback",
+                            subtitle = "Keep audio playing when switching apps",
+                            checked = settings.backgroundAudioPlayback,
+                            onCheckedChange = { v -> scope.launch { repo.setBackgroundAudioPlayback(v) } }
                         )
                     }
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingSwitchItem(
-                        title = "Show Public Phone Downloads in Folder/Move Menu",
-                        subtitle = "OFF by default to prevent accidental moves from Private Vault to public Gallery",
-                        checked = settings.showPublicDownloadsInMenus,
-                        onCheckedChange = { v -> scope.launch { repo.setShowPublicDownloadsInMenus(v) } }
-                    )
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingSwitchItem(
-                        title = "Discreet Download Notifications",
-                        subtitle = "Hides video titles & filenames on the notification shade",
-                        checked = settings.discreetNotifications,
-                        onCheckedChange = { v -> scope.launch { repo.setDiscreetNotifications(v) } }
-                    )
-                    HorizontalDivider(color = ext.borderSubtle)
-                    SettingRowItem(
-                        title = "Vault Storage Usage",
-                        subtitle = "Private Vault: ${FormatUtils.formatBytes(vaultSize)} • Temp cache: ${FormatUtils.formatBytes(tempSize)}",
-                        trailingIcon = Icons.Rounded.CleaningServices,
-                        onClick = {
-                            app.vaultStorage.clearAllTemp()
-                            scope.launch {
-                                tempSize = app.vaultStorage.computeTempUsageBytes()
-                                vaultSize = app.vaultStorage.computeVaultUsageBytes()
-                            }
-                            Toast.makeText(context, "Cleared temporary fragments", Toast.LENGTH_SHORT).show()
-                        }
-                    )
                 }
-            }
 
-            // 6. Privacy & Data
-            item {
-                SettingsGroupCard("Privacy & Data") {
-                    SettingRowItem(
-                        title = "Clear Browsing History, Cache & Cookies",
-                        subtitle = "Private Vault files are never affected",
-                        trailingIcon = Icons.Rounded.DeleteSweep,
-                        onClick = { showClearConfirm = true }
-                    )
-                    HorizontalDivider(color = ext.borderSubtle)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // 5. Downloads & Vault
+                item {
+                    SettingsGroupCard("Downloads & Vault") {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Max Concurrent Downloads", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                                Text("${settings.maxConcurrentDownloads}", color = ext.accentPrimary, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = settings.maxConcurrentDownloads.toFloat(),
+                                onValueChange = { v ->
+                                    val next = v.toInt()
+                                    if (next != settings.maxConcurrentDownloads) {
+                                        haptics.tick()
+                                        scope.launch { repo.setMaxConcurrentDownloads(next) }
+                                    }
+                                },
+                                valueRange = 1f..5f,
+                                steps = 3,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = ext.accentPrimary,
+                                    activeTrackColor = ext.accentPrimary
+                                )
+                            )
+                        }
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
+                            title = "Show Public Phone Downloads in Folder/Move Menu",
+                            subtitle = "OFF by default to prevent accidental moves from Private Vault to public Gallery",
+                            checked = settings.showPublicDownloadsInMenus,
+                            onCheckedChange = { v -> scope.launch { repo.setShowPublicDownloadsInMenus(v) } }
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
+                            title = "Discreet Download Notifications",
+                            subtitle = "Hides video titles & filenames on the notification shade",
+                            checked = settings.discreetNotifications,
+                            onCheckedChange = { v -> scope.launch { repo.setDiscreetNotifications(v) } }
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingRowItem(
+                            title = "Vault Storage Usage",
+                            subtitle = "Private Vault: ${FormatUtils.formatBytes(vaultSize)} • Temp cache: ${FormatUtils.formatBytes(tempSize)}",
+                            trailingIcon = Icons.Rounded.CleaningServices,
+                            onClick = {
+                                app.vaultStorage.clearAllTemp()
+                                scope.launch {
+                                    tempSize = app.vaultStorage.computeTempUsageBytes()
+                                    vaultSize = app.vaultStorage.computeVaultUsageBytes()
+                                }
+                                Toast.makeText(context, "Cleared temporary fragments", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                }
+
+                // 6. Privacy & Security
+                item {
+                    SettingsGroupCard("Privacy & Security") {
+                        SettingSwitchItem(
+                            title = "Hide Content in Recent Apps",
+                            subtitle = "Blocks screenshots and blacks out browser & Vault previews in the Overview tray",
+                            checked = settings.hideRecentsContent,
+                            leadingIcon = Icons.Rounded.VisibilityOff,
+                            onCheckedChange = { v -> scope.launch { repo.setHideRecentsContent(v) } }
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingRowItem(
+                            title = "Clear Browsing History, Cache & Cookies",
+                            subtitle = "Private Vault files are never affected",
+                            trailingIcon = Icons.Rounded.DeleteSweep,
+                            onClick = { showClearConfirm = true }
+                        )
+                        HorizontalDivider(color = ext.borderSubtle)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Shield, null, tint = ext.accentPrimary, modifier = Modifier.size(20.dp))
+                            Text(
+                                "Offline-first: No VPN, no cloud sync, no telemetry, no ads.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // About
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(Icons.Rounded.Shield, null, tint = ext.accentPrimary, modifier = Modifier.size(20.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.Lock, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
+                            Text(
+                                "Ronny Browser v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
                         Text(
-                            "Offline-first: No VPN, no cloud sync, no telemetry, no ads.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "by Ronny Apps • com.ronnyapps.ronnybrowser",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-            }
-
-            // About
-            item {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.Lock, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
-                        Text(
-                            "Ronny Browser v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                    Text(
-                        "by Ronny Apps • com.ronnyapps.ronnybrowser",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -572,6 +625,7 @@ private fun ThemeSwatchCard(
 
     Row(
         modifier = modifier
+            .ronnyPressScale(0.95f)
             .clip(RoundedCornerShape(14.dp))
             .background(card)
             .border(
@@ -646,10 +700,16 @@ private fun SettingRowItem(
     trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val haptics = LocalRonnyHaptics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) Modifier.clickable {
+                    haptics.tap()
+                    onClick()
+                } else Modifier
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -674,10 +734,14 @@ private fun SettingSwitchItem(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val ext = LocalRonnyColors.current
+    val haptics = LocalRonnyHaptics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable {
+                haptics.tap()
+                onCheckedChange(!checked)
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -693,7 +757,10 @@ private fun SettingSwitchItem(
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = {
+                haptics.tap()
+                onCheckedChange(it)
+            },
             colors = SwitchDefaults.colors(
                 checkedTrackColor = ext.accentPrimary,
                 checkedThumbColor = ext.onAccentPrimary

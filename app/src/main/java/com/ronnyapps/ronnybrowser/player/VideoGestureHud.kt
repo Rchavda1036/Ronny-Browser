@@ -1,9 +1,7 @@
 package com.ronnyapps.ronnybrowser.player
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -49,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ronnyapps.ronnybrowser.core.FormatUtils
+import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
 import kotlin.math.abs
 
 enum class HudAdjustType { BRIGHTNESS, VOLUME }
@@ -73,7 +72,6 @@ data class ScrubHudState(
     val durationMs: Long = 0L
 )
 
-// Video overlay HUDs always sit over dark video scrims for legibility.
 private val ScrimBg = Color(0xD90A0C12)
 private val ScrimInk = Color(0xFFF8FAFC)
 
@@ -81,11 +79,12 @@ private val ScrimInk = Color(0xFFF8FAFC)
 fun VerticalAdjustHud(
     state: VerticalHudState,
     accentColor: Color,
+    isTablet: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val animatedFill by animateFloatAsState(
         targetValue = state.level.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        animationSpec = RonnyMotion.impactFloat(),
         label = "hud_fill"
     )
     val percent = (state.level.coerceIn(0f, 1f) * 100f).toInt()
@@ -104,8 +103,8 @@ fun VerticalAdjustHud(
 
     AnimatedVisibility(
         visible = state.visible,
-        enter = fadeIn() + scaleIn(initialScale = 0.9f),
-        exit = fadeOut() + scaleOut(targetScale = 0.92f),
+        enter = fadeIn(RonnyMotion.HudFade) + scaleIn(initialScale = 0.88f, animationSpec = RonnyMotion.impactFloat()),
+        exit = fadeOut(RonnyMotion.HudFade) + scaleOut(targetScale = 0.90f, animationSpec = RonnyMotion.weightedFloat()),
         modifier = modifier
     ) {
         Column(
@@ -113,27 +112,27 @@ fun VerticalAdjustHud(
                 .clip(RoundedCornerShape(28.dp))
                 .background(ScrimBg)
                 .border(1.dp, ScrimInk.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
-                .padding(horizontal = 14.dp, vertical = 16.dp),
+                .padding(horizontal = if (isTablet) 18.dp else 14.dp, vertical = if (isTablet) 20.dp else 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = accentColor,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(if (isTablet) 26.dp else 22.dp)
             )
             Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
-                    .width(8.dp)
-                    .height(110.dp)
+                    .width(if (isTablet) 10.dp else 8.dp)
+                    .height(if (isTablet) 144.dp else 110.dp)
                     .clip(CircleShape)
                     .background(ScrimInk.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Box(
                     modifier = Modifier
-                        .width(8.dp)
+                        .width(if (isTablet) 10.dp else 8.dp)
                         .fillMaxHeight(animatedFill)
                         .clip(CircleShape)
                         .background(
@@ -147,7 +146,7 @@ fun VerticalAdjustHud(
             Text(
                 text = "$percent%",
                 color = ScrimInk,
-                fontSize = 12.sp,
+                fontSize = if (isTablet) 13.5.sp else 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -158,12 +157,13 @@ fun VerticalAdjustHud(
 fun DoubleTapRippleHud(
     state: DoubleTapHudState,
     accentColor: Color,
+    isTablet: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
         visible = state.visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(RonnyMotion.HudFade) + scaleIn(initialScale = 0.94f, animationSpec = RonnyMotion.impactFloat()),
+        exit = fadeOut(RonnyMotion.HudFade),
         modifier = modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -200,13 +200,13 @@ fun DoubleTapRippleHud(
             Column(
                 modifier = Modifier
                     .align(if (state.isForward) Alignment.CenterEnd else Alignment.CenterStart)
-                    .padding(horizontal = 42.dp),
+                    .padding(horizontal = if (isTablet) 72.dp else 42.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(if (isTablet) 72.dp else 58.dp)
                         .clip(CircleShape)
                         .background(ScrimInk.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
@@ -215,14 +215,14 @@ fun DoubleTapRippleHud(
                         imageVector = if (state.isForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
                         contentDescription = null,
                         tint = ScrimInk,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(if (isTablet) 36.dp else 30.dp)
                     )
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (state.isForward) "+${state.accumulatedSeconds}s" else "-${state.accumulatedSeconds}s",
                     color = ScrimInk,
-                    fontSize = 15.sp,
+                    fontSize = if (isTablet) 17.sp else 15.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -234,12 +234,13 @@ fun DoubleTapRippleHud(
 fun ScrubPreviewHud(
     state: ScrubHudState,
     accentColor: Color,
+    isTablet: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
         visible = state.visible,
-        enter = fadeIn() + scaleIn(initialScale = 0.92f),
-        exit = fadeOut() + scaleOut(targetScale = 0.92f),
+        enter = fadeIn(RonnyMotion.HudFade) + scaleIn(initialScale = 0.90f, animationSpec = RonnyMotion.impactFloat()),
+        exit = fadeOut(RonnyMotion.HudFade) + scaleOut(targetScale = 0.92f, animationSpec = RonnyMotion.weightedFloat()),
         modifier = modifier
     ) {
         val sign = if (state.deltaMs >= 0) "+" else "-"
@@ -251,21 +252,21 @@ fun ScrubPreviewHud(
                 .clip(RoundedCornerShape(24.dp))
                 .background(ScrimBg)
                 .border(1.dp, accentColor.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = if (isTablet) 24.dp else 20.dp, vertical = if (isTablet) 14.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = deltaText,
                 color = accentColor,
-                fontSize = 16.sp,
+                fontSize = if (isTablet) 18.sp else 16.sp,
                 fontWeight = FontWeight.Bold
             )
-            Text(text = "•", color = ScrimInk.copy(alpha = 0.5f), fontSize = 15.sp)
+            Text(text = "•", color = ScrimInk.copy(alpha = 0.5f), fontSize = if (isTablet) 17.sp else 15.sp)
             Text(
                 text = if (state.durationMs > 0L) "$targetText / $totalText" else targetText,
                 color = ScrimInk,
-                fontSize = 15.sp,
+                fontSize = if (isTablet) 17.sp else 15.sp,
                 fontWeight = FontWeight.Medium
             )
         }

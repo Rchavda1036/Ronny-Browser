@@ -86,13 +86,13 @@ jobs:
             - **[RonnyBrowser-latest.apk](https://github.com/${{ github.repository }}/releases/latest/download/RonnyBrowser-latest.apk)** — always points to the newest signed build (in-place upgrade).
 
             ### What's New
-            - **Production Vector Logo & Adaptive Icons:** Obsidian squircle with metallic wireframe globe, white italic `r`, and diagonal orbital swoosh (adaptive + monochrome + splash + Home + center `r` button)
-            - **10 Curated Themes + 8 Accent Colors** with semantic Material 3 WCAG AA+ contrast across dark & light modes
-            - **Minimal Home & 5-Button Bottom Bar:** Real high-res favicons, auto-hiding top & bottom bars, horizontal swipe tab switching, and the **Ronny (`r`) Control Center** (NO floating video pill)
-            - **Google Default Search + Always-Off SafeSearch** (`safe=off`, toggleable ON by default)
-            - **Inline Video Controller & Fullscreen Gesture Overlay:** Play/pause, seekbar, double-tap seek, horizontal scrubbing, top-right non-DRM **Download** button, Media3 `1.11.2` player with PiP, background audio, manual rotate, speed, aspect ratio & lock
-            - **Bulletproof Background Downloads & Private Vault:** `DownloadForegroundService` (`START_STICKY`, `WakeLock`, `WifiLock`), "Currently Playing on Page" Vault prompt card, hidden `filesDir/vault/` storage, and mandatory Public Downloads safety toggle (OFF by default)
-            - **4-Digit Passcode Lock & Biometrics:** Salted iterated SHA-256 PIN protecting Vault Only or Entire App
+            - **High-Contrast Metallic Monochrome Icon:** Matte gunmetal-charcoal squircle with brushed silver-titanium bevel rim, architectural metallic **R**, and diagonal orbital ring (adaptive + monochrome + splash + Home + center R button)
+            - **Weighted Motion & Physics Engine (`RonnyMotion`):** Flagship `ImpactSpring` / `WeightedSpring` / `SmoothEase` transitions, GPU-accelerated `ronnyPressScale()`, staggered quick-toggle reveals, and finger-tracking bottom-bar tab swipe
+            - **Subtle Micro-Haptics (`RonnyHaptics`):** Modern `HapticFeedbackConstants` (`SEGMENT_FREQUENT_TICK`, `CONTEXT_CLICK`, `CONFIRM`, `REJECT`) with **Tactile Haptics** toggle in Settings → Appearance (default ON)
+            - **Clean Google SafeSearch Off:** Keeps `safe=off` automatically while hiding Google's `"SafeSearch is locked off..."` notice banner cleanly via CSS + `MutationObserver`
+            - **Zero-Leak Recent Apps Privacy:** `FLAG_SECURE`, Android 13+ `setRecentsScreenshotEnabled(false)`, and instant pure-black lifecycle/focus privacy curtain (toggleable in Settings → Privacy & Security, default ON)
+            - **True Phone & Tablet Adaptive Layout:** Floating centered pill dock (`maxWidth = 520dp`), centered Home search (`640dp`) + 5/6-column Speed Dial, `480dp` tablet popover sheets, 3/4-column Tab Switcher & Vault, `720dp` Settings column, and tablet-scaled video player HUDs
+            - **Core Experience:** 10 curated themes + 8 accents, Media3 `1.11.2` gesture player, inline `<video>` controls, bulletproof `DownloadForegroundService` Private Vault, Public Downloads safety toggle (OFF by default), and 4-digit passcode + biometrics
           files: |
             RonnyBrowser-latest.apk
             RonnyBrowser-v1.0.${{ github.run_number }}.apk

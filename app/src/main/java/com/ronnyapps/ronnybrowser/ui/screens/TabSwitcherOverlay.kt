@@ -56,7 +56,9 @@ import com.ronnyapps.ronnybrowser.browser.BrowserTabState
 import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
 import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
+import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import java.io.File
 
 @Composable
@@ -71,6 +73,7 @@ fun TabSwitcherOverlay(
     onDismiss: () -> Unit
 ) {
     val ext = LocalRonnyColors.current
+    val haptics = LocalRonnyHaptics.current
     var showIncognito by remember { mutableStateOf(initialIncognitoMode) }
     val normalTabs = remember(tabs) { tabs.filter { !it.isIncognito } }
     val privateTabs = remember(tabs) { tabs.filter { it.isIncognito } }
@@ -87,7 +90,7 @@ fun TabSwitcherOverlay(
             .background(bg)
     ) {
         val gridCols = when {
-            maxWidth >= 900.dp -> 4
+            maxWidth >= 840.dp -> 4
             maxWidth >= 600.dp -> 3
             else -> 2
         }
@@ -117,7 +120,10 @@ fun TabSwitcherOverlay(
                         selected = !showIncognito,
                         accent = ext.accentPrimary,
                         inactiveInk = onBg.copy(alpha = 0.65f),
-                        onClick = { showIncognito = false }
+                        onClick = {
+                            haptics.tick()
+                            showIncognito = false
+                        }
                     )
                     SegmentTabButton(
                         label = "Private (${privateTabs.size})",
@@ -125,11 +131,14 @@ fun TabSwitcherOverlay(
                         accent = ext.incognitoAccent,
                         inactiveInk = onBg.copy(alpha = 0.65f),
                         icon = Icons.Rounded.VisibilityOff,
-                        onClick = { showIncognito = true }
+                        onClick = {
+                            haptics.tick()
+                            showIncognito = true
+                        }
                     )
                 }
 
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = { haptics.tap(); onDismiss() }) {
                     Icon(Icons.Rounded.Close, "Done", tint = onBg)
                 }
             }
@@ -177,6 +186,7 @@ fun TabSwitcherOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(0.76f)
+                                .ronnyPressScale(0.95f)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(cardBg)
                                 .border(
@@ -185,6 +195,7 @@ fun TabSwitcherOverlay(
                                     shape = RoundedCornerShape(18.dp)
                                 )
                                 .clickable {
+                                    haptics.tap()
                                     onSelectTab(tab.id)
                                     onDismiss()
                                 }
@@ -213,7 +224,7 @@ fun TabSwitcherOverlay(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
-                                    onClick = { onCloseTab(tab.id) },
+                                    onClick = { haptics.tap(); onCloseTab(tab.id) },
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(Icons.Rounded.Close, "Close tab", tint = onBg.copy(alpha = 0.72f), modifier = Modifier.size(16.dp))
@@ -265,7 +276,7 @@ fun TabSwitcherOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
-                    onClick = { onCloseAll(showIncognito) },
+                    onClick = { haptics.tap(); onCloseAll(showIncognito) },
                     enabled = displayed.isNotEmpty(),
                     shape = RoundedCornerShape(14.dp)
                 ) {
@@ -276,6 +287,7 @@ fun TabSwitcherOverlay(
 
                 Button(
                     onClick = {
+                        haptics.tap()
                         onNewTab(showIncognito)
                         onDismiss()
                     },

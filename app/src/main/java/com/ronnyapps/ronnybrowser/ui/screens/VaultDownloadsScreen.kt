@@ -1,6 +1,12 @@
 package com.ronnyapps.ronnybrowser.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -98,6 +104,9 @@ import com.ronnyapps.ronnybrowser.download.PublicDownloadItem
 import com.ronnyapps.ronnybrowser.media.DetectedMedia
 import com.ronnyapps.ronnybrowser.player.PlayerActivity
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
+import com.ronnyapps.ronnybrowser.ui.theme.RonnyMotion
+import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +136,7 @@ fun VaultDownloadsScreen(
     val context = LocalContext.current
     val app = context.applicationContext as RonnyBrowserApp
     val ext = LocalRonnyColors.current
+    val haptics = LocalRonnyHaptics.current
     val scope = rememberCoroutineScope()
 
     val completed by app.downloadEngine.completedDownloads.collectAsState()
@@ -372,201 +382,241 @@ fun VaultDownloadsScreen(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             SectionChip("Vault (${completed.size})", !activeSectionQueue, ext.accentPrimary, Modifier.weight(1f)) {
+                haptics.tick()
                 activeSectionQueue = false
             }
             SectionChip("Downloads (${queue.size})", activeSectionQueue, ext.accentPrimary, Modifier.weight(1f)) {
+                haptics.tick()
                 activeSectionQueue = true
             }
         }
 
-        if (!activeSectionQueue) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = selectedFolderFilter == FOLDER_FILTER_ALL,
-                    onClick = { selectedFolderFilter = FOLDER_FILTER_ALL },
-                    label = { Text("All (${completed.size})") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
-                        selectedLabelColor = ext.accentPrimary
-                    )
-                )
-                folders.forEach { folder ->
-                    val count = completed.count { it.folderId == folder.id }
-                    var folderMenuOpen by remember { mutableStateOf(false) }
-                    Box {
+        AnimatedContent(
+            targetState = activeSectionQueue,
+            transitionSpec = {
+                val dir = if (targetState) 1 else -1
+                (slideInHorizontally(RonnyMotion.weightedIntOffset()) { it / 4 * dir } +
+                    fadeIn(RonnyMotion.ScreenFade)) togetherWith
+                    (slideOutHorizontally(RonnyMotion.weightedIntOffset()) { -it / 4 * dir } +
+                        fadeOut(RonnyMotion.ScreenFade))
+            },
+            modifier = Modifier.weight(1f),
+            label = "vault_section_switch"
+        ) { showingQueue ->
+            if (!showingQueue) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FilterChip(
-                            selected = selectedFolderFilter == folder.id,
+                            selected = selectedFolderFilter == FOLDER_FILTER_ALL,
                             onClick = {
-                                if (selectedFolderFilter == folder.id) folderMenuOpen = true
-                                else selectedFolderFilter = folder.id
+                                haptics.tick()
+                                selectedFolderFilter = FOLDER_FILTER_ALL
                             },
-                            leadingIcon = { Icon(Icons.Rounded.Folder, null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("${folder.name} ($count)") }
-                        )
-                        DropdownMenu(expanded = folderMenuOpen, onDismissRequest = { folderMenuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Rename Folder") },
-                                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
-                                onClick = { folderMenuOpen = false; folderToRename = folder }
+                            label = { Text("All (${completed.size})") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
+                                selectedLabelColor = ext.accentPrimary
                             )
-                            DropdownMenuItem(
-                                text = { Text("Delete Folder", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = { folderMenuOpen = false; folderToDelete = folder }
+                        )
+                        folders.forEach { folder ->
+                            val count = completed.count { it.folderId == folder.id }
+                            var folderMenuOpen by remember { mutableStateOf(false) }
+                            Box {
+                                FilterChip(
+                                    selected = selectedFolderFilter == folder.id,
+                                    onClick = {
+                                        haptics.tick()
+                                        if (selectedFolderFilter == folder.id) folderMenuOpen = true
+                                        else selectedFolderFilter = folder.id
+                                    },
+                                    leadingIcon = { Icon(Icons.Rounded.Folder, null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text("${folder.name} ($count)") }
+                                )
+                                DropdownMenu(expanded = folderMenuOpen, onDismissRequest = { folderMenuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Rename Folder") },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                        onClick = { folderMenuOpen = false; folderToRename = folder }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Folder", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = { folderMenuOpen = false; folderToDelete = folder }
+                                    )
+                                }
+                            }
+                        }
+                        val unfiledCount = completed.count { it.folderId == null }
+                        FilterChip(
+                            selected = selectedFolderFilter == FOLDER_FILTER_UNFILED,
+                            onClick = {
+                                haptics.tick()
+                                selectedFolderFilter = FOLDER_FILTER_UNFILED
+                            },
+                            label = { Text("Unfiled ($unfiledCount)") }
+                        )
+
+                        // Mandatory Safety Toggle: Public Phone Downloads hidden unless explicitly enabled!
+                        if (showPublicDownloadsInMenus) {
+                            FilterChip(
+                                selected = selectedFolderFilter == FOLDER_FILTER_PUBLIC,
+                                onClick = {
+                                    haptics.tick()
+                                    selectedFolderFilter = FOLDER_FILTER_PUBLIC
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Public, null, tint = ext.warningAccent, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Public Downloads (Device)", color = ext.warningAccent) }
                             )
                         }
                     }
-                }
-                val unfiledCount = completed.count { it.folderId == null }
-                FilterChip(
-                    selected = selectedFolderFilter == FOLDER_FILTER_UNFILED,
-                    onClick = { selectedFolderFilter = FOLDER_FILTER_UNFILED },
-                    label = { Text("Unfiled ($unfiledCount)") }
-                )
 
-                // Mandatory Safety Toggle: Public Phone Downloads hidden unless explicitly enabled!
-                if (showPublicDownloadsInMenus) {
-                    FilterChip(
-                        selected = selectedFolderFilter == FOLDER_FILTER_PUBLIC,
-                        onClick = { selectedFolderFilter = FOLDER_FILTER_PUBLIC },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Public, null, tint = ext.warningAccent, modifier = Modifier.size(16.dp))
+                    AnimatedContent(
+                        targetState = selectedFolderFilter,
+                        transitionSpec = {
+                            fadeIn(RonnyMotion.ScreenFade) togetherWith fadeOut(RonnyMotion.ScreenFade)
                         },
-                        label = { Text("Public Downloads (Device)", color = ext.warningAccent) }
-                    )
-                }
-            }
-
-            if (showPublicDownloadsInMenus && selectedFolderFilter == FOLDER_FILTER_PUBLIC) {
-                if (publicItems.isEmpty()) {
-                    EmptyStateBox(
-                        Icons.Rounded.Public,
-                        "No Exported Public Files",
-                        "Files you explicitly export from the Vault appear in Downloads/RonnyBrowser."
-                    )
-                } else {
-                    LazyColumn(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(publicItems, key = { it.uriString }) { item ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .border(1.dp, ext.warningAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        PlayerActivity.launch(context, item.uriString, item.name, isLocal = true)
+                        label = "vault_folder_switch"
+                    ) { folderFilter ->
+                        if (showPublicDownloadsInMenus && folderFilter == FOLDER_FILTER_PUBLIC) {
+                            if (publicItems.isEmpty()) {
+                                EmptyStateBox(
+                                    Icons.Rounded.Public,
+                                    "No Exported Public Files",
+                                    "Files you explicitly export from the Vault appear in Downloads/RonnyBrowser."
+                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                                    contentPadding = PaddingValues(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(publicItems, key = { it.uriString }) { item ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .ronnyPressScale(0.97f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                                .border(1.dp, ext.warningAccent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    haptics.tap()
+                                                    PlayerActivity.launch(context, item.uriString, item.name, isLocal = true)
+                                                }
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Rounded.Public, null, tint = ext.warningAccent)
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    item.name,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    "Public Device Storage • ${FormatUtils.formatBytes(item.sizeBytes)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ext.warningAccent
+                                                )
+                                            }
+                                            Icon(Icons.Rounded.PlayArrow, "Play", tint = ext.accentPrimary)
+                                        }
                                     }
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.Public, null, tint = ext.warningAccent)
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        item.name,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        "Public Device Storage • ${FormatUtils.formatBytes(item.sizeBytes)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ext.warningAccent
-                                    )
                                 }
-                                Icon(Icons.Rounded.PlayArrow, "Play", tint = ext.accentPrimary)
+                            }
+                        } else if (filteredCompleted.isEmpty()) {
+                            EmptyStateBox(
+                                Icons.Rounded.Lock,
+                                "Vault is Empty",
+                                "Videos downloaded in Ronny Browser stay hidden here, invisible to Gallery and external apps."
+                            )
+                        } else {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val cols = when {
+                                    maxWidth >= 840.dp -> 4
+                                    maxWidth >= 600.dp -> 3
+                                    else -> 2
+                                }
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(cols),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxSize().navigationBarsPadding()
+                                ) {
+                                    items(filteredCompleted, key = { it.id }) { item ->
+                                        val isSelected = item.id in selectedIds
+                                        VaultVideoCard(
+                                            item = item,
+                                            selected = isSelected,
+                                            accent = ext.accentPrimary,
+                                            onClick = {
+                                                haptics.tap()
+                                                if (multiSelectActive) {
+                                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                                } else {
+                                                    PlayerActivity.launch(context, item.localPath, item.title, isLocal = true)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptics.tick()
+                                                selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                            },
+                                            onRename = { itemToRename = item },
+                                            onMove = { moveSheetItems = listOf(item) },
+                                            onExportPublic = {
+                                                scope.launch {
+                                                    val res = app.vaultStorage.exportToPublicDownloads(
+                                                        File(item.localPath), item.title, item.extension, item.mimeType
+                                                    )
+                                                    val msg = res.fold(
+                                                        onSuccess = { "Exported to $it" },
+                                                        onFailure = { "Export failed: ${it.message}" }
+                                                    )
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                }
+                                            },
+                                            onDelete = { app.downloadEngine.deleteVaultItems(listOf(item.id)) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            } else if (filteredCompleted.isEmpty()) {
-                EmptyStateBox(
-                    Icons.Rounded.Lock,
-                    "Vault is Empty",
-                    "Videos downloaded in Ronny Browser stay hidden here, invisible to Gallery and external apps."
-                )
             } else {
-                BoxWithConstraints(modifier = Modifier.weight(1f)) {
-                    val cols = when {
-                        maxWidth >= 900.dp -> 4
-                        maxWidth >= 600.dp -> 3
-                        else -> 2
-                    }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(cols),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize().navigationBarsPadding()
+                if (queue.isEmpty()) {
+                    EmptyStateBox(
+                        Icons.Rounded.Videocam,
+                        "No Active Downloads",
+                        "Tap the Download button inside any playing web video or open Page Media from the Ronny button."
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(filteredCompleted, key = { it.id }) { item ->
-                            val isSelected = item.id in selectedIds
-                            VaultVideoCard(
+                        items(queue, key = { it.id }) { item ->
+                            QueueDownloadRow(
                                 item = item,
-                                selected = isSelected,
                                 accent = ext.accentPrimary,
-                                onClick = {
-                                    if (multiSelectActive) {
-                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
-                                    } else {
-                                        PlayerActivity.launch(context, item.localPath, item.title, isLocal = true)
-                                    }
-                                },
-                                onLongClick = {
-                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
-                                },
-                                onRename = { itemToRename = item },
-                                onMove = { moveSheetItems = listOf(item) },
-                                onExportPublic = {
-                                    scope.launch {
-                                        val res = app.vaultStorage.exportToPublicDownloads(
-                                            File(item.localPath), item.title, item.extension, item.mimeType
-                                        )
-                                        val msg = res.fold(
-                                            onSuccess = { "Exported to $it" },
-                                            onFailure = { "Export failed: ${it.message}" }
-                                        )
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    }
-                                },
-                                onDelete = { app.downloadEngine.deleteVaultItems(listOf(item.id)) }
+                                onPause = { haptics.tap(); app.downloadEngine.pause(item.id) },
+                                onResume = { haptics.tap(); app.downloadEngine.resume(item.id) },
+                                onCancel = { haptics.tap(); app.downloadEngine.cancel(item.id) }
                             )
                         }
-                    }
-                }
-            }
-        } else {
-            if (queue.isEmpty()) {
-                EmptyStateBox(
-                    Icons.Rounded.Videocam,
-                    "No Active Downloads",
-                    "Tap the Download button inside any playing web video or open Page Media from the Ronny button."
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).navigationBarsPadding(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(queue, key = { it.id }) { item ->
-                        QueueDownloadRow(
-                            item = item,
-                            accent = ext.accentPrimary,
-                            onPause = { app.downloadEngine.pause(item.id) },
-                            onResume = { app.downloadEngine.resume(item.id) },
-                            onCancel = { app.downloadEngine.cancel(item.id) }
-                        )
                     }
                 }
             }
@@ -620,6 +670,7 @@ fun VaultDownloadsScreen(
     moveSheetItems?.let { itemsToMove ->
         ModalBottomSheet(
             onDismissRequest = { moveSheetItems = null },
+            sheetMaxWidth = 480.dp,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
@@ -636,6 +687,7 @@ fun VaultDownloadsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
+                                haptics.confirm()
                                 scope.launch(Dispatchers.IO) {
                                     app.database.downloadDao().moveToFolder(itemsToMove.map { it.id }, folder.id)
                                 }
@@ -655,6 +707,7 @@ fun VaultDownloadsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
+                            haptics.confirm()
                             scope.launch(Dispatchers.IO) {
                                 app.database.downloadDao().moveToFolder(itemsToMove.map { it.id }, null)
                             }
@@ -679,6 +732,7 @@ fun VaultDownloadsScreen(
                             .background(ext.warningAccent.copy(alpha = 0.14f))
                             .border(1.dp, ext.warningAccent.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
                             .clickable {
+                                haptics.confirm()
                                 scope.launch {
                                     var movedCount = 0
                                     itemsToMove.forEach { item ->
@@ -749,6 +803,7 @@ private fun VaultVideoCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .ronnyPressScale(0.96f)
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(

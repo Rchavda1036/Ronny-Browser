@@ -392,6 +392,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
                 _barsVisible.value = true
                 view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
+                if (SmartUrlUtils.isGoogleSearchUrl(safeUrl)) {
+                    view?.evaluateJavascript(MediaSnifferScript.HIDE_GOOGLE_SAFESEARCH_BANNER_JS, null)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -411,6 +414,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 view?.evaluateJavascript(MediaSnifferScript.SNIFFER_JS, null)
+                if (SmartUrlUtils.isGoogleSearchUrl(safeUrl)) {
+                    view?.evaluateJavascript(MediaSnifferScript.HIDE_GOOGLE_SAFESEARCH_BANNER_JS, null)
+                }
                 view?.let { applyForceDarkCssIfNeeded(it, this@BrowserViewModel.settings.value) }
 
                 if (!isIncognito && safeUrl.startsWith("http")) {

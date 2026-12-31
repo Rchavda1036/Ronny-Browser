@@ -86,6 +86,7 @@ fun MediaDownloadSheet(
     ) -> Unit
 ) {
     val ext = LocalRonnyColors.current
+    val haptics = com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var selectedMedia by remember(detectedMedia) {
@@ -136,6 +137,7 @@ fun MediaDownloadSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = 480.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
@@ -212,7 +214,10 @@ fun MediaDownloadSheet(
                                 color = if (isSelected) ext.accentPrimary else ext.borderSubtle,
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            .clickable { selectedMedia = item }
+                            .clickable {
+                                haptics.tick()
+                                selectedMedia = item
+                            }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -320,7 +325,10 @@ fun MediaDownloadSheet(
                         val sizeStr = if (q.estimatedSizeBytes > 0L) " • ~${FormatUtils.formatBytes(q.estimatedSizeBytes)}" else ""
                         FilterChip(
                             selected = selectedQuality?.id == q.id,
-                            onClick = { selectedQuality = q },
+                            onClick = {
+                                haptics.tick()
+                                selectedQuality = q
+                            },
                             label = { Text("${q.label}$sizeStr", maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ext.accentPrimary.copy(alpha = 0.2f),
@@ -360,14 +368,20 @@ fun MediaDownloadSheet(
                 vaultFolders.forEach { folder ->
                     FilterChip(
                         selected = selectedFolderId == folder.id,
-                        onClick = { selectedFolderId = folder.id },
+                        onClick = {
+                            haptics.tick()
+                            selectedFolderId = folder.id
+                        },
                         leadingIcon = { Icon(Icons.Rounded.Folder, null, modifier = Modifier.size(16.dp)) },
                         label = { Text(folder.name) }
                     )
                 }
                 FilterChip(
                     selected = selectedFolderId == null,
-                    onClick = { selectedFolderId = null },
+                    onClick = {
+                        haptics.tick()
+                        selectedFolderId = null
+                    },
                     label = { Text("Unfiled Vault") }
                 )
                 if (showPublicDownloadsOption) {
@@ -406,6 +420,7 @@ fun MediaDownloadSheet(
                     enabled = canDownload,
                     onClick = {
                         if (activeMedia != null) {
+                            haptics.confirm()
                             onStartDownload(
                                 activeMedia,
                                 finalUrl,

@@ -403,4 +403,96 @@ object MediaSnifferScript {
             if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
         })();
     """.trimIndent()
+
+    /**
+     * Cleanly hides Google's "SafeSearch is locked off by safety settings applied to this browser."
+     * notice banner via CSS + MutationObserver without altering search results, tabs, images,
+     * or the safe=off URL state.
+     */
+    val HIDE_GOOGLE_SAFESEARCH_BANNER_JS = """
+        (function() {
+            if (window.__ronnySsBannerGuard) {
+                if (window.__ronnyHideSsBanner) window.__ronnyHideSsBanner();
+                return;
+            }
+            window.__ronnySsBannerGuard = true;
+
+            var styleId = '__ronny_ss_hide_style';
+            if (!document.getElementById(styleId)) {
+                var st = document.createElement('style');
+                st.id = styleId;
+                st.textContent = '.__ronny_ss_hidden { display: none !important; height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }';
+                (document.head || document.documentElement).appendChild(st);
+            }
+
+            var protectedIds = { search: 1, rso: 1, center_col: 1, main: 1, cnt: 1, top_nav: 1, rcnt: 1, res: 1, botstuff: 1 };
+            var protectedTags = { BODY: 1, HTML: 1, MAIN: 1, HEADER: 1, NAV: 1 };
+
+            function looksLikeSafeSearchNotice(text) {
+                if (!text || text.length > 260) return false;
+                var t = text.toLowerCase();
+                return (t.indexOf('safesearch is locked off') !== -1) ||
+                       (t.indexOf('safesearch is off') !== -1 && t.indexOf('safety settings') !== -1) ||
+                       (t.indexOf('locked off by safety settings') !== -1);
+            }
+
+            function pickBannerContainer(el) {
+                var cur = el;
+                var best = el;
+                for (var i = 0; i < 6 && cur && cur.parentElement; i++) {
+                    var p = cur.parentElement;
+                    if (!p || protectedTags[p.tagName] || protectedIds[p.id]) break;
+                    var pText = (p.innerText || p.textContent || '').trim();
+                    // Walk up only while container still strictly encapsulates the notice banner
+                    if (pText.length <= 280 && looksLikeSafeSearchNotice(pText)) {
+                        var rect = p.getBoundingClientRect ? p.getBoundingClientRect() : null;
+                        if (!rect || rect.height <= 140) {
+                            best = p;
+                            cur = p;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                return best;
+            }
+
+            window.__ronnyHideSsBanner = function() {
+                try {
+                    // 1) Attribute / role hints for Google SafeSearch lock notices
+                    var attrNodes = document.querySelectorAll('[data-attrid*="safesearch" i], [aria-label*="SafeSearch is locked" i]');
+                    for (var i = 0; i < attrNodes.length; i++) {
+                        attrNodes[i].classList.add('__ronny_ss_hidden');
+                    }
+                    // 2) Targeted text-node scan inside compact banner elements
+                    var candidates = document.querySelectorAll('div, section, aside, p, span');
+                    for (var j = 0; j < candidates.length; j++) {
+                        var el = candidates[j];
+                        if (el.classList.contains('__ronny_ss_hidden') || protectedIds[el.id] || protectedTags[el.tagName]) continue;
+                        var txt = (el.textContent || '').trim();
+                        if (!looksLikeSafeSearchNotice(txt)) continue;
+                        // Prefer compact leaf-ish match, then walk up to exact banner card
+                        var hasChildMatch = false;
+                        var children = el.children || [];
+                        for (var k = 0; k < children.length; k++) {
+                            if (looksLikeSafeSearchNotice((children[k].textContent || '').trim())) {
+                                hasChildMatch = true;
+                                break;
+                            }
+                        }
+                        if (!hasChildMatch) {
+                            pickBannerContainer(el).classList.add('__ronny_ss_hidden');
+                        }
+                    }
+                } catch (e) {}
+            };
+
+            window.__ronnyHideSsBanner();
+            var mo = new MutationObserver(function() { window.__ronnyHideSsBanner(); });
+            if (document.documentElement) {
+                mo.observe(document.documentElement, { childList: true, subtree: true });
+            }
+            document.addEventListener('DOMContentLoaded', window.__ronnyHideSsBanner, { once: true });
+        })();
+    """.trimIndent()
 }

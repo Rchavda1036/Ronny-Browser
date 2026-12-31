@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -138,11 +139,13 @@ fun WebFullscreenOverlay(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
+        val isTablet = maxWidth >= 600.dp
+
         AndroidView(
             factory = { ctx ->
                 GestureInterceptFrameLayout(
@@ -215,25 +218,27 @@ fun WebFullscreenOverlay(
             modifier = Modifier.fillMaxSize()
         )
 
-        DoubleTapRippleHud(state = doubleTapHud, accentColor = accentColor)
+        DoubleTapRippleHud(state = doubleTapHud, accentColor = accentColor, isTablet = isTablet)
 
         VerticalAdjustHud(
             state = verticalHud,
             accentColor = accentColor,
+            isTablet = isTablet,
             modifier = Modifier
                 .align(
                     if (verticalHud.type == HudAdjustType.BRIGHTNESS) Alignment.CenterEnd
                     else Alignment.CenterStart
                 )
-                .padding(horizontal = 28.dp)
+                .padding(horizontal = if (isTablet) 48.dp else 28.dp)
         )
 
         ScrubPreviewHud(
             state = scrubHud,
             accentColor = accentColor,
+            isTablet = isTablet,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(bottom = 84.dp)
+                .padding(bottom = if (isTablet) 112.dp else 84.dp)
         )
 
         // Floating Mini Controls (top-right corner)

@@ -41,9 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -53,6 +51,7 @@ import androidx.fragment.app.FragmentActivity
 import com.ronnyapps.ronnybrowser.security.PasscodeManager
 import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
+import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -80,7 +79,7 @@ fun PasscodeScreen(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val ext = LocalRonnyColors.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics.current
     val scope = rememberCoroutineScope()
 
     val canUseBiometrics = remember(context, biometricEnabled, mode) {
@@ -90,9 +89,6 @@ fun PasscodeScreen(
             PasscodeManager.isBiometricAvailable(context)
     }
 
-    // Step machine for SETUP / CHANGE
-    // SETUP: 0=Enter new, 1=Confirm new
-    // CHANGE: -1=Verify old, 0=Enter new, 1=Confirm new
     var step by remember(mode) { mutableStateOf(if (mode == PasscodeMode.CHANGE) -1 else 0) }
     var firstNewPin by remember { mutableStateOf("") }
     var entered by remember { mutableStateOf("") }
@@ -121,7 +117,10 @@ fun PasscodeScreen(
                 activity = activity,
                 title = title,
                 subtitle = "Use fingerprint or face to unlock",
-                onSuccess = onUnlocked,
+                onSuccess = {
+                    haptics.confirm()
+                    onUnlocked()
+                },
                 onError = { }
             )
         }
@@ -129,7 +128,7 @@ fun PasscodeScreen(
 
     fun triggerError(msg: String) {
         errorMsg = msg
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        haptics.reject()
         scope.launch {
             listOf(-22f, 22f, -16f, 16f, -8f, 8f, 0f).forEach { target ->
                 shakeOffset.animateTo(target, animationSpec = tween(42))
@@ -143,7 +142,7 @@ fun PasscodeScreen(
         when (mode) {
             PasscodeMode.UNLOCK -> {
                 if (PasscodeManager.verifyPin(pin, saltBase64, expectedHashHex)) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics.confirm()
                     onUnlocked()
                 } else {
                     triggerError("Incorrect passcode. Try again.")
@@ -151,7 +150,7 @@ fun PasscodeScreen(
             }
             PasscodeMode.DISABLE -> {
                 if (PasscodeManager.verifyPin(pin, saltBase64, expectedHashHex)) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptics.confirm()
                     onDisabled()
                 } else {
                     triggerError("Incorrect current passcode.")
@@ -165,6 +164,7 @@ fun PasscodeScreen(
                     step = 1
                 } else {
                     if (pin == firstNewPin) {
+                        haptics.confirm()
                         val (salt, hash) = PasscodeManager.hashPin(pin)
                         onNewPinSaved(salt, hash)
                     } else {
@@ -178,6 +178,7 @@ fun PasscodeScreen(
                 when (step) {
                     -1 -> {
                         if (PasscodeManager.verifyPin(pin, saltBase64, expectedHashHex)) {
+                            haptics.tick()
                             entered = ""
                             errorMsg = null
                             step = 0
@@ -193,6 +194,7 @@ fun PasscodeScreen(
                     }
                     else -> {
                         if (pin == firstNewPin) {
+                            haptics.confirm()
                             val (salt, hash) = PasscodeManager.hashPin(pin)
                             onNewPinSaved(salt, hash)
                         } else {
@@ -209,7 +211,7 @@ fun PasscodeScreen(
     fun appendDigit(d: String) {
         if (entered.length >= 4) return
         errorMsg = null
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.tick()
         entered += d
         if (entered.length == 4) {
             scope.launch {
@@ -367,7 +369,7 @@ fun PasscodeScreen(
                         .size(72.dp)
                         .clip(CircleShape)
                         .clickable(enabled = entered.isNotEmpty()) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptics.tick()
                             entered = entered.dropLast(1)
                             errorMsg = null
                         },
@@ -406,6 +408,7 @@ private fun KeypadCircle(
     Box(
         modifier = Modifier
             .size(72.dp)
+            .ronnyPressScale(0.92f)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
