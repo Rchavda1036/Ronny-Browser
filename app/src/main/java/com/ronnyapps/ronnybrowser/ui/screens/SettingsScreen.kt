@@ -97,6 +97,7 @@ fun SettingsScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var activePasscodeMode by remember { mutableStateOf<PasscodeMode?>(null) }
     var adWhitelistInput by remember { mutableStateOf("") }
+    var popupAllowInput by remember { mutableStateOf("") }
     var darkRuleInput by remember { mutableStateOf("") }
 
     val biometricSupported = remember(context) { PasscodeManager.isBiometricAvailable(context) }
@@ -876,6 +877,115 @@ fun SettingsScreen(
                                         onClick = {
                                             haptics.tap()
                                             scope.launch { repo.removeAdBlockWhitelistHost(host) }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(RonnyIcons.Close, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = ext.borderSubtle)
+                        SettingSwitchItem(
+                            title = "Block Pop-ups",
+                            subtitle = "ON by default • stops tap-hijack ads & auto-opened redirect windows",
+                            checked = settings.blockPopupsEnabled,
+                            leadingIcon = RonnyIcons.Shield,
+                            onCheckedChange = { v -> scope.launch { repo.setBlockPopupsEnabled(v) } }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Allowed Pop-up Sites (${settings.popupAllowedHosts.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (settings.popupAllowedHosts.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            scope.launch { repo.clearPopupAllowedHosts() }
+                                            RonnyStatusPillController.show("Allowed pop-up sites cleared", RonnyIcons.Shield, StatusPillTone.ACCENT)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) { Text("Clear All", fontSize = 12.sp) }
+                                }
+                            }
+                            if (activeHost.isNotBlank()) {
+                                val allowed = activeHost in settings.popupAllowedHosts
+                                FilterChip(
+                                    selected = allowed,
+                                    onClick = {
+                                        haptics.tick()
+                                        scope.launch {
+                                            if (allowed) repo.removePopupAllowedHost(activeHost)
+                                            else repo.allowPopupHost(activeHost)
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            if (allowed) "Block pop-ups again on $activeHost" else "Allow pop-ups on: $activeHost",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = popupAllowInput,
+                                    onValueChange = { popupAllowInput = it },
+                                    placeholder = { Text("Add domain (e.g. bank.com)", fontSize = 13.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    enabled = popupAllowInput.isNotBlank(),
+                                    onClick = {
+                                        haptics.confirm()
+                                        val h = popupAllowInput
+                                        popupAllowInput = ""
+                                        scope.launch { repo.allowPopupHost(h) }
+                                    }
+                                ) { Text("Add", fontWeight = FontWeight.Bold, color = ext.accentPrimary) }
+                            }
+                            settings.popupAllowedHosts.sorted().forEach { host ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(RonnyIcons.Shield, null, tint = ext.accentPrimary, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        host,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tap()
+                                            scope.launch { repo.removePopupAllowedHost(host) }
                                         },
                                         modifier = Modifier.size(30.dp)
                                     ) {

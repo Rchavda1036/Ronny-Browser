@@ -63,18 +63,25 @@ enum class StatusPillTone {
     ERROR
 }
 
+data class StatusPillAction(
+    val label: String,
+    val accent: Boolean = true,
+    val onClick: () -> Unit
+)
+
 data class StatusPillEvent(
     val id: Long,
     val message: String,
     val icon: ImageVector? = null,
     val tone: StatusPillTone = StatusPillTone.DEFAULT,
     val durationMs: Long = 2500L,
+    val actions: List<StatusPillAction> = emptyList(),
     val onTap: (() -> Unit)? = null
 )
 
 /**
  * App-wide Dynamic Island-style status feedback dispatcher.
- * Brief 2.5s frosted pills anchored neatly below the status bar (never persistent).
+ * Brief frosted pills anchored neatly below the status bar (never persistent).
  */
 object RonnyStatusPillController {
     private val idGen = AtomicLong(1L)
@@ -86,6 +93,7 @@ object RonnyStatusPillController {
         icon: ImageVector? = RonnyIcons.CheckCircle,
         tone: StatusPillTone = StatusPillTone.DEFAULT,
         durationMs: Long = 2500L,
+        actions: List<StatusPillAction> = emptyList(),
         onTap: (() -> Unit)? = null
     ) {
         _current.value = StatusPillEvent(
@@ -93,7 +101,8 @@ object RonnyStatusPillController {
             message = message,
             icon = icon,
             tone = tone,
-            durationMs = durationMs,
+            durationMs = if (actions.isNotEmpty() && durationMs < 4200L) 4500L else durationMs,
+            actions = actions,
             onTap = onTap
         )
     }
@@ -133,7 +142,7 @@ fun RonnyStatusPillHost(
             .fillMaxWidth()
             .zIndex(950f)
             .statusBarsPadding()
-            .padding(top = 8.dp, start = 16.dp, end = 16.dp),
+            .padding(top = 8.dp, start = 14.dp, end = 14.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         AnimatedContent(
@@ -162,14 +171,14 @@ fun RonnyStatusPillHost(
                     StatusPillTone.ERROR -> MaterialTheme.colorScheme.error
                     StatusPillTone.DEFAULT -> null
                 }
-                val surfaceAlpha = if (ext.isDark) 0.90f else 0.94f
+                val surfaceAlpha = if (ext.isDark) 0.92f else 0.96f
 
                 Surface(
                     shape = pillShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = surfaceAlpha),
                     shadowElevation = 10.dp,
                     modifier = Modifier
-                        .widthIn(max = 420.dp)
+                        .widthIn(max = 460.dp)
                         .graphicsLayer { translationY = animatedDragY.coerceAtMost(14f) }
                         .ronnySpecularBorder(shape = pillShape, width = 0.75.dp, accentGlow = glowColor)
                         .clip(pillShape)
@@ -196,22 +205,24 @@ fun RonnyStatusPillHost(
                                     RonnyStatusPillController.dismiss(currentEvent.id)
                                     action()
                                 }
-                            } else {
+                            } else if (currentEvent.actions.isEmpty()) {
                                 Modifier.clickable {
                                     RonnyStatusPillController.dismiss(currentEvent.id)
                                 }
+                            } else {
+                                Modifier
                             }
                         )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (currentEvent.icon != null) {
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
                                     .background(iconTint.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
@@ -220,18 +231,40 @@ fun RonnyStatusPillHost(
                                     imageVector = currentEvent.icon,
                                     contentDescription = null,
                                     tint = iconTint,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                         }
                         Text(
                             text = currentEvent.message,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        currentEvent.actions.forEach { act ->
+                            Text(
+                                text = act.label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (act.accent) ext.accentPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (act.accent) ext.accentPrimary.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceContainer
+                                    )
+                                    .clickable {
+                                        haptics.tap()
+                                        RonnyStatusPillController.dismiss(currentEvent.id)
+                                        act.onClick()
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }

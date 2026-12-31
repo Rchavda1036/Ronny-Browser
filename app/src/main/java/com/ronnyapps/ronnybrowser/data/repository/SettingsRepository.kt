@@ -178,6 +178,8 @@ data class BrowserSettings(
     val bottomBarAutoHide: Boolean = true,
     val adBlockEnabled: Boolean = true,
     val adBlockWhitelistedHosts: Set<String> = emptySet(),
+    val blockPopupsEnabled: Boolean = true,
+    val popupAllowedHosts: Set<String> = emptySet(),
     val keepGoogleSafeSearchOff: Boolean = true,
     val homePageUrl: String = SmartUrlUtils.HOME_URL,
     val searchEngineUrl: String = SmartUrlUtils.DEFAULT_SEARCH_ENGINE,
@@ -222,6 +224,8 @@ class SettingsRepository(private val context: Context) {
         val BOTTOM_BAR_AUTO_HIDE = booleanPreferencesKey("bottom_bar_auto_hide")
         val ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
         val ADBLOCK_WHITELIST = stringSetPreferencesKey("adblock_whitelist")
+        val BLOCK_POPUPS = booleanPreferencesKey("block_popups_enabled")
+        val POPUP_ALLOWED_HOSTS = stringSetPreferencesKey("popup_allowed_hosts")
         val KEEP_SAFESEARCH_OFF = booleanPreferencesKey("keep_google_safesearch_off")
         val HOME_PAGE_URL = stringPreferencesKey("home_page_url")
         val HOME_LOGO_ONLY = booleanPreferencesKey("home_logo_only_mode")
@@ -261,6 +265,8 @@ class SettingsRepository(private val context: Context) {
             bottomBarAutoHide = prefs[Keys.BOTTOM_BAR_AUTO_HIDE] ?: true,
             adBlockEnabled = prefs[Keys.ADBLOCK_ENABLED] ?: true,
             adBlockWhitelistedHosts = prefs[Keys.ADBLOCK_WHITELIST] ?: emptySet(),
+            blockPopupsEnabled = prefs[Keys.BLOCK_POPUPS] ?: true,
+            popupAllowedHosts = prefs[Keys.POPUP_ALLOWED_HOSTS] ?: emptySet(),
             keepGoogleSafeSearchOff = prefs[Keys.KEEP_SAFESEARCH_OFF] ?: true,
             homePageUrl = prefs[Keys.HOME_PAGE_URL] ?: SmartUrlUtils.HOME_URL,
             searchEngineUrl = SmartUrlUtils.DEFAULT_SEARCH_ENGINE,
@@ -382,6 +388,29 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun clearAdBlockWhitelist() = edit {
         it[Keys.ADBLOCK_WHITELIST] = emptySet()
+    }
+
+    suspend fun setBlockPopupsEnabled(enabled: Boolean) = edit {
+        it[Keys.BLOCK_POPUPS] = enabled
+    }
+
+    suspend fun allowPopupHost(host: String) = edit { prefs ->
+        val clean = normalizeHostInput(host)
+        if (clean.isBlank()) return@edit
+        val current = prefs[Keys.POPUP_ALLOWED_HOSTS]?.toMutableSet() ?: mutableSetOf()
+        current.add(clean)
+        prefs[Keys.POPUP_ALLOWED_HOSTS] = current
+    }
+
+    suspend fun removePopupAllowedHost(host: String) = edit { prefs ->
+        val clean = normalizeHostInput(host)
+        val current = prefs[Keys.POPUP_ALLOWED_HOSTS]?.toMutableSet() ?: mutableSetOf()
+        current.remove(clean)
+        prefs[Keys.POPUP_ALLOWED_HOSTS] = current
+    }
+
+    suspend fun clearPopupAllowedHosts() = edit {
+        it[Keys.POPUP_ALLOWED_HOSTS] = emptySet()
     }
 
     suspend fun excludeDarkModeHost(host: String) = edit { prefs ->

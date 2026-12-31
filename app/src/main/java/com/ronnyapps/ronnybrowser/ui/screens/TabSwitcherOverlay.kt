@@ -24,18 +24,15 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,10 +52,12 @@ import coil.compose.AsyncImage
 import com.ronnyapps.ronnybrowser.browser.BrowserTabState
 import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
 import com.ronnyapps.ronnybrowser.ui.components.RonnyBrandBadge
+import com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyColors
 import com.ronnyapps.ronnybrowser.ui.theme.LocalRonnyHaptics
 import com.ronnyapps.ronnybrowser.ui.theme.contrastInkFor
 import com.ronnyapps.ronnybrowser.ui.theme.ronnyPressScale
+import com.ronnyapps.ronnybrowser.ui.theme.ronnySpecularBorder
 import java.io.File
 
 @Composable
@@ -75,6 +74,7 @@ fun TabSwitcherOverlay(
     val ext = LocalRonnyColors.current
     val haptics = LocalRonnyHaptics.current
     var showIncognito by remember { mutableStateOf(initialIncognitoMode) }
+    var confirmCloseAll by remember { mutableStateOf(false) }
     val normalTabs = remember(tabs) { tabs.filter { !it.isIncognito } }
     val privateTabs = remember(tabs) { tabs.filter { it.isIncognito } }
     val displayed = if (showIncognito) privateTabs else normalTabs
@@ -100,20 +100,21 @@ fun TabSwitcherOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
+            // Top Header: Segmented Normal/Private pill + Close All + Done
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
                         .background(cardBg)
-                        .border(1.dp, ext.borderSubtle, RoundedCornerShape(24.dp))
+                        .ronnySpecularBorder(RoundedCornerShape(24.dp), width = 0.75.dp)
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     SegmentTabButton(
                         label = "Tabs (${normalTabs.size})",
@@ -130,7 +131,7 @@ fun TabSwitcherOverlay(
                         selected = showIncognito,
                         accent = ext.incognitoAccent,
                         inactiveInk = onBg.copy(alpha = 0.65f),
-                        icon = Icons.Rounded.VisibilityOff,
+                        icon = RonnyIcons.EyeOff,
                         onClick = {
                             haptics.tick()
                             showIncognito = true
@@ -138,8 +139,31 @@ fun TabSwitcherOverlay(
                     )
                 }
 
-                IconButton(onClick = { haptics.tap(); onDismiss() }) {
-                    Icon(Icons.Rounded.Close, "Done", tint = onBg)
+                Spacer(Modifier.weight(1f))
+
+                if (displayed.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            haptics.tap()
+                            confirmCloseAll = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            if (showIncognito) "Wipe All" else "Close All",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { haptics.tap(); onDismiss() },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(RonnyIcons.Close, "Done", tint = onBg, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -150,7 +174,7 @@ fun TabSwitcherOverlay(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                         Icon(
-                            if (showIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Language,
+                            if (showIncognito) RonnyIcons.EyeOff else Icons.Rounded.Language,
                             contentDescription = null,
                             tint = accent.copy(alpha = 0.72f),
                             modifier = Modifier.size(48.dp)
@@ -182,17 +206,17 @@ fun TabSwitcherOverlay(
                 ) {
                     items(displayed, key = { it.id }) { tab ->
                         val isActive = tab.id == activeTabId
+                        val cardShape = RoundedCornerShape(18.dp)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(0.76f)
                                 .ronnyPressScale(0.95f)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(cardShape)
                                 .background(cardBg)
-                                .border(
-                                    width = if (isActive) 2.dp else 1.dp,
-                                    color = if (isActive) accent else ext.borderSubtle,
-                                    shape = RoundedCornerShape(18.dp)
+                                .then(
+                                    if (isActive) Modifier.border(2.dp, accent, cardShape)
+                                    else Modifier.ronnySpecularBorder(cardShape, width = 0.75.dp)
                                 )
                                 .clickable {
                                     haptics.tap()
@@ -208,7 +232,7 @@ fun TabSwitcherOverlay(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    if (tab.isIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Language,
+                                    if (tab.isIncognito) RonnyIcons.EyeOff else Icons.Rounded.Language,
                                     contentDescription = null,
                                     tint = accent,
                                     modifier = Modifier.size(14.dp)
@@ -227,7 +251,7 @@ fun TabSwitcherOverlay(
                                     onClick = { haptics.tap(); onCloseTab(tab.id) },
                                     modifier = Modifier.size(28.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Close, "Close tab", tint = onBg.copy(alpha = 0.72f), modifier = Modifier.size(16.dp))
+                                    Icon(RonnyIcons.Close, "Close tab", tint = onBg.copy(alpha = 0.72f), modifier = Modifier.size(15.dp))
                                 }
                             }
 
@@ -235,8 +259,9 @@ fun TabSwitcherOverlay(
                                 modifier = Modifier.weight(1f).fillMaxWidth().background(bg),
                                 contentAlignment = Alignment.Center
                             ) {
+                                // Unique timestamped thumbnail path prevents stale Coil cache hits
                                 val thumbFile = tab.thumbnailPath?.let { File(it) }
-                                if (thumbFile != null && thumbFile.exists() && !tab.isIncognito) {
+                                if (thumbFile != null && thumbFile.exists() && !tab.isIncognito && !SmartUrlUtils.isHomeUrl(tab.url)) {
                                     AsyncImage(
                                         model = thumbFile,
                                         contentDescription = null,
@@ -266,25 +291,15 @@ fun TabSwitcherOverlay(
                 }
             }
 
+            // Bottom New Tab Bar (Close All moved cleanly to Top Header!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, cardBg.copy(alpha = 0.96f))))
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = { haptics.tap(); onCloseAll(showIncognito) },
-                    enabled = displayed.isNotEmpty(),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Rounded.DeleteSweep, null, tint = onBg, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (showIncognito) "Wipe All" else "Close All", color = onBg)
-                }
-
                 Button(
                     onClick = {
                         haptics.tap()
@@ -293,10 +308,10 @@ fun TabSwitcherOverlay(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Icon(
-                        if (showIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Add,
+                        if (showIncognito) RonnyIcons.EyeOff else RonnyIcons.Plus,
                         null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -305,6 +320,36 @@ fun TabSwitcherOverlay(
                 }
             }
         }
+    }
+
+    if (confirmCloseAll) {
+        AlertDialog(
+            onDismissRequest = { confirmCloseAll = false },
+            title = { Text(if (showIncognito) "Wipe all private tabs?" else "Close all tabs?") },
+            text = {
+                Text(
+                    if (showIncognito) "Closes all ${privateTabs.size} private tab(s) and clears private cookies & site data."
+                    else "Closes all ${normalTabs.size} tab(s) and opens a fresh Home tab."
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCloseAll = false }) { Text("Cancel") }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCloseAll = false
+                    haptics.confirm()
+                    onCloseAll(showIncognito)
+                    onDismiss()
+                }) {
+                    Text(
+                        if (showIncognito) "Wipe All" else "Close All",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        )
     }
 }
 
@@ -322,18 +367,19 @@ private fun SegmentTabButton(
             .clip(RoundedCornerShape(20.dp))
             .background(if (selected) accent.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = if (selected) accent else inactiveInk, modifier = Modifier.size(15.dp))
+            Icon(icon, null, tint = if (selected) accent else inactiveInk, modifier = Modifier.size(14.dp))
         }
         Text(
             label,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) accent else inactiveInk
+            color = if (selected) accent else inactiveInk,
+            maxLines = 1
         )
     }
 }

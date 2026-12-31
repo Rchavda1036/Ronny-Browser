@@ -39,8 +39,6 @@ object MediaSnifferScript {
                 navigator.requestMediaKeySystemAccess = function(keySystem, configs) {
                     drmFlagged = true;
                     try {
-                        var dlBtns = document.querySelectorAll('.__ronny_dl_btn');
-                        for (var i = 0; i < dlBtns.length; i++) dlBtns[i].style.display = 'none';
                         if (window.RonnyMediaBridge && window.RonnyMediaBridge.onDrmDetected) {
                             window.RonnyMediaBridge.onDrmDetected(String(keySystem || 'eme'));
                         }
@@ -49,8 +47,8 @@ object MediaSnifferScript {
                 };
             }
 
-            // Minimal inline CSS: ONLY a discreet top-right Download icon + double-tap seek ripple.
-            // NO duplicate play/pause/seekbar controls stacked over the website's own player!
+            // Minimal inline CSS: NO inline download button and NO duplicate controls!
+            // Keeps only double-tap seek ripples and fullscreen native-control suppression.
             function injectMinimalInlineCss() {
                 if (document.getElementById('__ronny_vc_style')) return;
                 var style = document.createElement('style');
@@ -59,8 +57,6 @@ object MediaSnifferScript {
                     '.__ronny_vc_host { position: relative !important; }',
                     '.__ronny_vc_layer { position: absolute; inset: 0; pointer-events: none; z-index: 2147483000; opacity: 0; transition: opacity 0.24s cubic-bezier(0.22,1,0.36,1); font-family: -apple-system, Roboto, sans-serif; box-sizing: border-box; }',
                     '.__ronny_vc_layer.is-visible { opacity: 1; }',
-                    '.__ronny_dl_btn { position: absolute; top: 10px; right: 10px; pointer-events: auto; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; background: rgba(12,14,20,0.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #fff; border: 1px solid rgba(255,255,255,0.24); border-radius: 50%; padding: 0; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.35); transition: transform 0.16s ease; }',
-                    '.__ronny_dl_btn:active { transform: scale(0.90); }',
                     '.__ronny_ripple { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(12,14,20,0.78); color: #fff; padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 700; pointer-events: none; opacity: 0; transition: opacity 0.18s ease; }',
                     '.__ronny_ripple.left { left: 14px; }',
                     '.__ronny_ripple.right { right: 14px; }',
@@ -121,28 +117,6 @@ object MediaSnifferScript {
                 var layer = document.createElement('div');
                 layer.className = '__ronny_vc_layer';
 
-                var dlBtn = null;
-                if (!isBlockedDomain() && !drmFlagged) {
-                    dlBtn = document.createElement('button');
-                    dlBtn.type = 'button';
-                    dlBtn.className = '__ronny_dl_btn';
-                    dlBtn.setAttribute('aria-label', 'Download video');
-                    dlBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>';
-                    dlBtn.addEventListener('click', function(ev) {
-                        ev.stopPropagation();
-                        ev.preventDefault();
-                        try {
-                            var src = video.currentSrc || video.src || '';
-                            if (window.RonnyMediaBridge && window.RonnyMediaBridge.onRequestDownload) {
-                                window.RonnyMediaBridge.onRequestDownload(
-                                    buildPayload(src, 'video', video.poster || '', video.duration || 0, video.videoWidth || 0, video.videoHeight || 0)
-                                );
-                            }
-                        } catch (e) {}
-                    });
-                    layer.appendChild(dlBtn);
-                }
-
                 var leftRipple = document.createElement('div');
                 leftRipple.className = '__ronny_ripple left';
                 leftRipple.textContent = '-10s';
@@ -154,23 +128,7 @@ object MediaSnifferScript {
                 layer.appendChild(rightRipple);
                 parent.appendChild(layer);
 
-                var hideTimer = null;
-                function showBriefly() {
-                    if (document.fullscreenElement || document.webkitFullscreenElement) {
-                        layer.classList.remove('is-visible');
-                        return;
-                    }
-                    if (dlBtn) {
-                        dlBtn.style.display = (drmFlagged || isBlockedDomain()) ? 'none' : 'inline-flex';
-                    }
-                    layer.classList.add('is-visible');
-                    if (hideTimer) clearTimeout(hideTimer);
-                    hideTimer = setTimeout(function() {
-                        layer.classList.remove('is-visible');
-                    }, 2600);
-                }
-
-                // Clean double-tap left/right (-10s / +10s) seek hook without blocking site controls
+                // Clean double-tap left/right (-10s / +10s) seek hook without cluttering inline videos
                 var lastTapTime = 0;
                 var lastTapSide = '';
                 var rippleTimer = null;
@@ -191,18 +149,14 @@ object MediaSnifferScript {
                         rippleTimer = setTimeout(function() {
                             leftRipple.classList.remove('show');
                             rightRipple.classList.remove('show');
+                            layer.classList.remove('is-visible');
                         }, 650);
                         lastTapTime = 0;
                     } else {
                         lastTapTime = now;
                         lastTapSide = side;
-                        showBriefly();
                     }
                 }, { passive: true });
-
-                ['play', 'loadedmetadata', 'playing'].forEach(function(ev) {
-                    video.addEventListener(ev, showBriefly, { passive: true });
-                });
 
                 document.addEventListener('fullscreenchange', function() {
                     if (document.fullscreenElement) layer.classList.remove('is-visible');
@@ -248,6 +202,7 @@ object MediaSnifferScript {
 
             window.__ronnyScanMedia();
 
+            var moTimer = null;
             var observer = new MutationObserver(function(mutations) {
                 var shouldScan = false;
                 for (var i = 0; i < mutations.length; i++) {
@@ -264,7 +219,13 @@ object MediaSnifferScript {
                     }
                     if (shouldScan) break;
                 }
-                if (shouldScan) window.__ronnyScanMedia();
+                if (shouldScan) {
+                    if (moTimer) clearTimeout(moTimer);
+                    moTimer = setTimeout(function() {
+                        moTimer = null;
+                        window.__ronnyScanMedia();
+                    }, 350);
+                }
             });
 
             if (document.documentElement) {
@@ -272,6 +233,111 @@ object MediaSnifferScript {
             }
         })();
     """.trimIndent()
+
+    val PAUSE_AND_GET_VIDEO_INFO_JS = """
+        (function() {
+            var fs = document.fullscreenElement || document.webkitFullscreenElement;
+            var v = (fs && fs.tagName === 'VIDEO') ? fs : (fs && fs.querySelector ? fs.querySelector('video') : null);
+            if (!v) {
+                var all = Array.prototype.slice.call(document.querySelectorAll('video'));
+                all.sort(function(a, b) {
+                    var ap = a.paused ? 0 : 1;
+                    var bp = b.paused ? 0 : 1;
+                    if (ap !== bp) return bp - ap;
+                    return (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight);
+                });
+                v = all[0];
+            }
+            if (!v) return '0|0|';
+            var cur = Math.round((v.currentTime || 0) * 1000);
+            var dur = Math.round((isFinite(v.duration) ? v.duration : 0) * 1000);
+            var src = v.currentSrc || v.src || '';
+            try { v.pause(); } catch (e) {}
+            return cur + '|' + dur + '|' + src;
+        })();
+    """.trimIndent()
+
+    fun hitTestElementJs(cssX: Float, cssY: Float): String = """
+        (function() {
+            try {
+                var el = document.elementFromPoint($cssX, $cssY);
+                if (!el) return '';
+                var video = (el.tagName === 'VIDEO') ? el : (el.closest ? el.closest('video') : null);
+                if (!video) {
+                    var vids = document.querySelectorAll('video');
+                    for (var i = 0; i < vids.length; i++) {
+                        var r = vids[i].getBoundingClientRect();
+                        if ($cssX >= r.left && $cssX <= r.right && $cssY >= r.top && $cssY <= r.bottom && r.width >= 100 && r.height >= 70) {
+                            video = vids[i];
+                            break;
+                        }
+                    }
+                }
+                if (video) {
+                    return JSON.stringify({
+                        type: 'video',
+                        url: video.currentSrc || video.src || '',
+                        poster: video.poster || '',
+                        durationMs: (video.duration && isFinite(video.duration)) ? Math.round(video.duration * 1000) : 0,
+                        width: video.videoWidth || 0,
+                        height: video.videoHeight || 0
+                    });
+                }
+            } catch (e) {}
+            return '';
+        })();
+    """.trimIndent()
+
+    fun blobToBase64BridgeJs(reqId: String, blobUrl: String, fileName: String, mimeType: String): String {
+        val safeUrl = org.json.JSONObject.quote(blobUrl)
+        val safeName = org.json.JSONObject.quote(fileName)
+        val safeMime = org.json.JSONObject.quote(mimeType)
+        val safeId = org.json.JSONObject.quote(reqId)
+        return """
+            (function() {
+                var reqId = $safeId;
+                var url = $safeUrl;
+                var name = $safeName;
+                var mime = $safeMime;
+                function sendDataUrl(dataUrl) {
+                    try {
+                        var comma = dataUrl.indexOf(',');
+                        var b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+                        var chunkSize = 200000;
+                        if (b64.length === 0) {
+                            window.RonnyMediaBridge.onBlobError(reqId, 'Empty file');
+                            return;
+                        }
+                        for (var off = 0; off < b64.length; off += chunkSize) {
+                            var part = b64.slice(off, off + chunkSize);
+                            var isLast = (off + chunkSize) >= b64.length;
+                            window.RonnyMediaBridge.onBlobChunk(reqId, name, mime, part, isLast);
+                        }
+                    } catch (e) {
+                        if (window.RonnyMediaBridge && window.RonnyMediaBridge.onBlobError) {
+                            window.RonnyMediaBridge.onBlobError(reqId, String(e));
+                        }
+                    }
+                }
+                if (url.indexOf('data:') === 0) {
+                    sendDataUrl(url);
+                } else {
+                    fetch(url).then(function(r) { return r.blob(); }).then(function(b) {
+                        if (b.size > 30 * 1024 * 1024) {
+                            window.RonnyMediaBridge.onBlobError(reqId, 'Blob file too large (>30 MB)');
+                            return;
+                        }
+                        var reader = new FileReader();
+                        reader.onloadend = function() { sendDataUrl(String(reader.result || '')); };
+                        reader.onerror = function() { window.RonnyMediaBridge.onBlobError(reqId, 'Read failed'); };
+                        reader.readAsDataURL(b);
+                    }).catch(function(err) {
+                        window.RonnyMediaBridge.onBlobError(reqId, String(err));
+                    });
+                }
+            })();
+        """.trimIndent()
+    }
 
     private const val FIND_ACTIVE_VIDEO_JS = """
         function __findV() {

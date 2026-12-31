@@ -202,6 +202,10 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_IS_LOCAL = "extra_is_local"
         const val EXTRA_IS_HLS = "extra_is_hls"
         const val EXTRA_VIDEO_ID = "extra_video_id"
+        const val EXTRA_START_POS_MS = "extra_start_pos_ms"
+
+        @Volatile
+        var onPositionSync: ((sourceUrl: String, pageUrl: String, positionMs: Long) -> Unit)? = null
 
         fun launch(
             context: Context,
@@ -211,7 +215,8 @@ class PlayerActivity : ComponentActivity() {
             pageUrl: String = "",
             isLocal: Boolean = false,
             isHls: Boolean = false,
-            videoId: String = ""
+            videoId: String = "",
+            startPositionMs: Long = 0L
         ) {
             val obj = JSONObject()
             headers.forEach { (k, v) -> if (v.isNotBlank()) obj.put(k, v) }
@@ -223,6 +228,10 @@ class PlayerActivity : ComponentActivity() {
                 putExtra(EXTRA_IS_LOCAL, isLocal)
                 putExtra(EXTRA_IS_HLS, isHls)
                 putExtra(EXTRA_VIDEO_ID, videoId)
+                putExtra(EXTRA_START_POS_MS, startPositionMs.coerceAtLeast(0L))
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(intent)
         }
@@ -242,6 +251,7 @@ class PlayerActivity : ComponentActivity() {
             sourceUrl.startsWith("file://") ||
             sourceUrl.startsWith("content://")
         isHlsHint = intent.getBooleanExtra(EXTRA_IS_HLS, false) || sourceUrl.lowercase().contains(".m3u8")
+        val startPositionMs = intent.getLongExtra(EXTRA_START_POS_MS, 0L)
         videoIdKey = intent.getStringExtra(EXTRA_VIDEO_ID).orEmpty()
             .ifBlank { "url_${sourceUrl.hashCode()}" }
 
@@ -280,7 +290,7 @@ class PlayerActivity : ComponentActivity() {
             .setUri(mediaUri)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(videoTitle).build())
             .build()
-        player.setMediaItem(mediaItem)
+        player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         player.prepare()
         player.playWhenReady = true
 
@@ -508,6 +518,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        val pos = playerRef?.currentPosition ?: 0L
+        if (!isLocalFile && pos > 0L) {
+            onPositionSync?.invoke(sourceUrl, pageUrl, pos)
+        }
         mediaSession?.release()
         mediaSession = null
         playerRef?.release()

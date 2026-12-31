@@ -6,8 +6,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.view.MotionEvent
 import android.view.ViewGroup
+import android.webkit.PermissionRequest
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -86,6 +89,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -95,6 +99,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -123,9 +128,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -135,6 +142,7 @@ import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.ronnyapps.ronnybrowser.R
 import com.ronnyapps.ronnybrowser.browser.BrowserViewModel
+import com.ronnyapps.ronnybrowser.browser.WebLongPressTarget
 import com.ronnyapps.ronnybrowser.core.SmartUrlUtils
 import com.ronnyapps.ronnybrowser.data.local.BookmarkEntity
 import com.ronnyapps.ronnybrowser.data.local.DownloadStatus
@@ -202,6 +210,10 @@ fun BrowserScreen(
     val downloadAgg by viewModel.downloadEngine.aggregateProgress.collectAsState()
     val allDownloads by viewModel.downloadEngine.allDownloads.collectAsState()
     val openSheetTick by viewModel.openDownloadSheetTick.collectAsState()
+    val pendingFileChooser by viewModel.pendingFileChooser.collectAsState()
+    val pendingWebPermission by viewModel.pendingWebPermission.collectAsState()
+    val pendingGeolocation by viewModel.pendingGeolocation.collectAsState()
+    val longPressTarget by viewModel.longPressTarget.collectAsState()
 
     var currentScreen by remember { mutableStateOf(AppOverlayScreen.BROWSER) }
     var vaultInitialQueue by remember { mutableStateOf(false) }
@@ -215,7 +227,7 @@ fun BrowserScreen(
     var shareCopyExpanded by remember { mutableStateOf(false) }
 
     val anySheetOpen by remember {
-        derivedStateOf { ronnySheetOpen || quickThemeSheetOpen || mediaSheetOpen }
+        derivedStateOf { ronnySheetOpen || quickThemeSheetOpen || mediaSheetOpen || longPressTarget != null }
     }
     val sheetScrim = remember(ext.isDark) {
         Color.Black.copy(alpha = if (ext.isDark) 0.45f else 0.32f)
@@ -250,6 +262,71 @@ fun BrowserScreen(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { }
     )
+
+    val multiFileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris ->
+            viewModel.resolvePendingFileChooser(if (uris.isEmpty()) null else uris.toTypedArray())
+        }
+    )
+
+    val singleFileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = { uri ->
+            viewModel.resolvePendingFileChooser(uri?.let { arrayOf(it) })
+        }
+    )
+
+    val webRuntimePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { grantedMap ->
+            viewModel.resolvePendingWebPermission(grantedMap.isNotEmpty() && grantedMap.values.any { it })
+        }
+    )
+
+    val geoRuntimePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+        onResult = { grantedMap ->
+            viewModel.resolvePendingGeolocation(grantedMap.values.any { it })
+        }
+    )
+
+    LaunchedEffect(pendingFileChooser) {
+        val req = pendingFileChooser ?: return@LaunchedEffect
+        val cleaned = req.acceptTypes
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it.contains('/') }
+        val mimeTypes = if (cleaned.isEmpty() || cleaned.any { it == "*/*" }) arrayOf("*/*") else cleaned.toTypedArray()
+        runCatching {
+            if (req.allowMultiple) {
+                multiFileChooserLauncher.launch(mimeTypes)
+            } else {
+                singleFileChooserLauncher.launch(mimeTypes.first())
+            }
+        }.onFailure {
+            viewModel.resolvePendingFileChooser(null)
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String, toastMessage: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        RonnyStatusPillController.show(toastMessage, RonnyIcons.Copy, StatusPillTone.ACCENT)
+    }
+
+    fun shareLink(url: String) {
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, url)
+                    },
+                    "Share Link"
+                )
+            )
+        }
+    }
 
     fun ensureNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -296,6 +373,7 @@ fun BrowserScreen(
                 omniboxFocused = false
                 viewModel.clearSuggestions()
             }
+            longPressTarget != null -> viewModel.clearLongPressTarget()
             mediaSheetOpen -> mediaSheetOpen = false
             quickThemeSheetOpen -> quickThemeSheetOpen = false
             ronnySheetOpen -> ronnySheetOpen = false
@@ -891,6 +969,7 @@ fun BrowserScreen(
                                         onClick = {
                                             if (barsVisible) {
                                                 haptics.tap()
+                                                viewModel.captureActiveTabPreviewNow()
                                                 currentScreen = AppOverlayScreen.TABS
                                             }
                                         }
@@ -1417,6 +1496,395 @@ fun BrowserScreen(
             }
         )
     }
+
+    // Long-press context sheets (Links, Images, Videos)
+    when (val target = longPressTarget) {
+        is WebLongPressTarget.Link -> {
+            ModalBottomSheet(
+                onDismissRequest = { viewModel.clearLongPressTarget() },
+                sheetMaxWidth = 480.dp,
+                scrimColor = sheetScrim,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .navigationBarsPadding()
+                ) {
+                    Text(
+                        SmartUrlUtils.extractHost(target.url).ifBlank { "Link" },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        target.url,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = ext.borderSubtle)
+                    Spacer(Modifier.height(6.dp))
+                    MenuActionRow(
+                        icon = RonnyIcons.Plus,
+                        label = "Open in New Tab",
+                        accent = accent,
+                        onClick = {
+                            haptics.tap()
+                            val url = target.url
+                            viewModel.clearLongPressTarget()
+                            viewModel.openNewTab(url = url, isIncognito = isIncognito, switchToIt = true)
+                        }
+                    )
+                    MenuActionRow(
+                        icon = RonnyIcons.Monitor,
+                        label = "Open in Background Tab",
+                        accent = accent,
+                        highlight = true,
+                        onClick = {
+                            haptics.tap()
+                            val url = target.url
+                            viewModel.clearLongPressTarget()
+                            viewModel.openInBackgroundTab(url)
+                        }
+                    )
+                    MenuActionRow(
+                        icon = RonnyIcons.Copy,
+                        label = "Copy Link",
+                        onClick = {
+                            haptics.confirm()
+                            val url = target.url
+                            viewModel.clearLongPressTarget()
+                            copyToClipboard("Link", url, "Link copied")
+                        }
+                    )
+                    MenuActionRow(
+                        icon = RonnyIcons.Download,
+                        label = "Download Link",
+                        onClick = {
+                            haptics.confirm()
+                            ensureNotificationPermission()
+                            val url = target.url
+                            viewModel.clearLongPressTarget()
+                            viewModel.startDirectUrlDownload(url)
+                        }
+                    )
+                    if (!target.imageUrl.isNullOrBlank() && target.imageUrl.startsWith("http")) {
+                        MenuActionRow(
+                            icon = RonnyIcons.Download,
+                            label = "Save Image to Vault",
+                            onClick = {
+                                haptics.confirm()
+                                ensureNotificationPermission()
+                                val img = target.imageUrl
+                                viewModel.clearLongPressTarget()
+                                viewModel.startDirectUrlDownload(img, mimeHint = "image/jpeg")
+                            }
+                        )
+                    }
+                    MenuActionRow(
+                        icon = RonnyIcons.Share,
+                        label = "Share Link",
+                        onClick = {
+                            haptics.tap()
+                            val url = target.url
+                            viewModel.clearLongPressTarget()
+                            shareLink(url)
+                        }
+                    )
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
+        }
+
+        is WebLongPressTarget.Image -> {
+            ModalBottomSheet(
+                onDismissRequest = { viewModel.clearLongPressTarget() },
+                sheetMaxWidth = 480.dp,
+                scrimColor = sheetScrim,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .navigationBarsPadding()
+                ) {
+                    Text(
+                        "Image",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        target.imageUrl,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = ext.borderSubtle)
+                    Spacer(Modifier.height(6.dp))
+                    MenuActionRow(
+                        icon = RonnyIcons.Download,
+                        label = "Save Image to Vault",
+                        highlight = true,
+                        accent = accent,
+                        onClick = {
+                            haptics.confirm()
+                            ensureNotificationPermission()
+                            val img = target.imageUrl
+                            viewModel.clearLongPressTarget()
+                            viewModel.startDirectUrlDownload(img, mimeHint = "image/jpeg")
+                        }
+                    )
+                    MenuActionRow(
+                        icon = RonnyIcons.Copy,
+                        label = "Copy Image Link",
+                        onClick = {
+                            haptics.confirm()
+                            val img = target.imageUrl
+                            viewModel.clearLongPressTarget()
+                            copyToClipboard("Image URL", img, "Image link copied")
+                        }
+                    )
+                    MenuActionRow(
+                        icon = RonnyIcons.Share,
+                        label = "Share Image",
+                        onClick = {
+                            haptics.tap()
+                            val img = target.imageUrl
+                            viewModel.clearLongPressTarget()
+                            shareLink(img)
+                        }
+                    )
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
+        }
+
+        is WebLongPressTarget.Video -> {
+            val details = buildList {
+                if (target.width > 0 && target.height > 0) add("${target.width}×${target.height}")
+                if (target.durationMs > 0L) {
+                    val secs = target.durationMs / 1000L
+                    add(String.format("%d:%02d", secs / 60L, secs % 60L))
+                }
+            }.joinToString(" • ")
+
+            ModalBottomSheet(
+                onDismissRequest = { viewModel.clearLongPressTarget() },
+                sheetMaxWidth = 480.dp,
+                scrimColor = sheetScrim,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(RonnyIcons.Video, null, tint = accent, modifier = Modifier.size(21.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Download this video?",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                details.ifBlank { activeHost.ifBlank { "Detected video" } },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptics.tap()
+                                    viewModel.clearLongPressTarget()
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    "Cancel",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Surface(
+                            color = accent,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .ronnyPressScale(0.96f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptics.confirm()
+                                    ensureNotificationPermission()
+                                    viewModel.ensureDetectedMediaForVideo(target)
+                                    viewModel.clearLongPressTarget()
+                                    mediaSheetOpen = true
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(RonnyIcons.Download, null, tint = onAccent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Download", fontWeight = FontWeight.Bold, color = onAccent)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
+        }
+
+        null -> Unit
+    }
+
+    // Website Camera / Microphone / Protected Media Permission Dialog
+    pendingWebPermission?.let { req ->
+        val labels = req.resources.map { res ->
+            when (res) {
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "Camera"
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "Microphone"
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> "Protected Media ID"
+                PermissionRequest.RESOURCE_MIDI_SYSEX -> "MIDI Devices"
+                else -> res.substringAfterLast('.')
+            }
+        }.distinct().joinToString(", ")
+
+        AlertDialog(
+            onDismissRequest = { viewModel.resolvePendingWebPermission(false) },
+            icon = { Icon(RonnyIcons.Shield, null, tint = accent) },
+            title = { Text("Permission Request", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "${req.origin.ifBlank { "This website" }} wants to use your $labels.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        val needed = buildList {
+                            if (req.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                            ) add(Manifest.permission.CAMERA)
+                            if (req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                            ) add(Manifest.permission.RECORD_AUDIO)
+                        }
+                        if (needed.isNotEmpty()) {
+                            webRuntimePermLauncher.launch(needed.toTypedArray())
+                        } else {
+                            viewModel.resolvePendingWebPermission(true)
+                        }
+                    }
+                ) {
+                    Text("Allow", fontWeight = FontWeight.Bold, color = accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    haptics.tap()
+                    viewModel.resolvePendingWebPermission(false)
+                }) {
+                    Text("Deny")
+                }
+            }
+        )
+    }
+
+    // Website Geolocation Permission Dialog
+    pendingGeolocation?.let { req ->
+        AlertDialog(
+            onDismissRequest = { viewModel.resolvePendingGeolocation(false) },
+            icon = { Icon(RonnyIcons.Shield, null, tint = accent) },
+            title = { Text("Location Request", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "${req.origin.ifBlank { "This website" }} wants to access your device location.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.confirm()
+                        val fineGranted = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.ACCESS_FINE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val coarseGranted = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!fineGranted && !coarseGranted) {
+                            geoRuntimePermLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        } else {
+                            viewModel.resolvePendingGeolocation(true)
+                        }
+                    }
+                ) {
+                    Text("Allow", fontWeight = FontWeight.Bold, color = accent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    haptics.tap()
+                    viewModel.resolvePendingGeolocation(false)
+                }) {
+                    Text("Deny")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1681,6 +2149,20 @@ private fun WebViewContainerWithRefresh(
     surfaceArgb: Int,
     viewModel: BrowserViewModel
 ) {
+    fun attachLongPress(wv: android.webkit.WebView, currentTabId: String) {
+        val lastTouch = FloatArray(2)
+        wv.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_DOWN) {
+                lastTouch[0] = ev.x
+                lastTouch[1] = ev.y
+            }
+            false
+        }
+        wv.setOnLongClickListener {
+            viewModel.onWebViewLongPress(currentTabId, wv, lastTouch[0], lastTouch[1])
+        }
+    }
+
     AndroidView(
         factory = { ctx ->
             SwipeRefreshLayout(ctx).apply {
@@ -1689,6 +2171,7 @@ private fun WebViewContainerWithRefresh(
                 setOnRefreshListener { viewModel.reloadForce() }
                 val wv = viewModel.getOrCreateWebView(tabId)
                 (wv.parent as? ViewGroup)?.removeView(wv)
+                attachLongPress(wv, tabId)
                 addView(
                     wv,
                     ViewGroup.LayoutParams(
@@ -1707,6 +2190,7 @@ private fun WebViewContainerWithRefresh(
                 swipe.removeAllViews()
                 val wv = viewModel.getOrCreateWebView(tabId)
                 (wv.parent as? ViewGroup)?.removeView(wv)
+                attachLongPress(wv, tabId)
                 swipe.addView(
                     wv,
                     ViewGroup.LayoutParams(
@@ -1736,7 +2220,14 @@ private fun OmniboxSearchOverlay(
 ) {
     val context = LocalContext.current
     val haptics = LocalRonnyHaptics.current
-    var text by remember { mutableStateOf(initialText) }
+    var text by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialText,
+                selection = TextRange(0, initialText.length)
+            )
+        )
+    }
     val focusRequester = remember { FocusRequester() }
     val clipText = remember(context) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1745,6 +2236,8 @@ private fun OmniboxSearchOverlay(
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
+        delay(35L)
+        text = text.copy(selection = TextRange(0, text.text.length))
     }
 
     Column(
@@ -1776,25 +2269,34 @@ private fun OmniboxSearchOverlay(
             ) {
                 BasicTextField(
                     value = text,
-                    onValueChange = {
-                        text = it
-                        onQueryChange(it)
+                    onValueChange = { updated ->
+                        val prevText = text.text
+                        text = updated
+                        if (updated.text != prevText) {
+                            onQueryChange(updated.text)
+                        }
                     },
                     singleLine = true,
                     textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp),
                     cursorBrush = SolidColor(accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { if (text.isNotBlank()) onSubmit(text) }),
+                    keyboardActions = KeyboardActions(onGo = { if (text.text.isNotBlank()) onSubmit(text.text) }),
                     decorationBox = { inner ->
-                        if (text.isEmpty()) {
+                        if (text.text.isEmpty()) {
                             Text("Search Google or type URL...", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
                         }
                         inner()
                     },
                     modifier = Modifier.weight(1f).focusRequester(focusRequester)
                 )
-                if (text.isNotEmpty()) {
-                    IconButton(onClick = { text = ""; onQueryChange("") }, modifier = Modifier.size(28.dp)) {
+                if (text.text.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            text = TextFieldValue("")
+                            onQueryChange("")
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
                         Icon(RonnyIcons.Close, "Clear", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -1812,7 +2314,7 @@ private fun OmniboxSearchOverlay(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val pillShape = RoundedCornerShape(999.dp)
-            if (text.isNotBlank()) {
+            if (text.text.isNotBlank()) {
                 Row(
                     modifier = Modifier
                         .ronnyPressScale(0.94f)
@@ -1822,7 +2324,7 @@ private fun OmniboxSearchOverlay(
                         .clickable {
                             haptics.confirm()
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("URL", text))
+                            cm.setPrimaryClip(ClipData.newPlainText("URL", text.text))
                             RonnyStatusPillController.show("URL copied", RonnyIcons.Copy, StatusPillTone.ACCENT)
                         }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1842,7 +2344,7 @@ private fun OmniboxSearchOverlay(
                         .ronnySpecularBorder(pillShape, width = 0.75.dp)
                         .clickable {
                             haptics.tap()
-                            text = clipText
+                            text = TextFieldValue(clipText, TextRange(clipText.length))
                             onQueryChange(clipText)
                         }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1873,19 +2375,19 @@ private fun OmniboxSearchOverlay(
         }
 
         LazyColumn(modifier = Modifier.fillMaxWidth()) {
-            if (text.isNotBlank()) {
+            if (text.text.isNotBlank()) {
                 item(key = "go_query") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSubmit(text) }
+                            .clickable { onSubmit(text.text) }
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(RonnyIcons.Search, null, tint = accent, modifier = Modifier.size(19.dp))
                         Text(
-                            "Search Google / Go to \"$text\"",
+                            "Search Google / Go to \"${text.text}\"",
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,

@@ -437,7 +437,7 @@ class DownloadEngine(
                         if (cl > 0L) totalBytes = cl
                         supportsRanges = resp.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
                     }
-                    resp.code == 405 || resp.code == 416 || resp.code == 501 -> {
+                    resp.code == 403 || resp.code == 405 || resp.code == 416 || resp.code == 501 -> {
                         tryHead = true
                     }
                 }
@@ -461,11 +461,11 @@ class DownloadEngine(
                     }
                 }
             } catch (_: Exception) {
-                // Fall back to single stream
+                // Fall back silently to single-stream GET
             }
         }
 
-        return ProbeResult(totalBytes = totalBytes, supportsRanges = supportsRanges)
+        return ProbeResult(totalBytes = maxOf(0L, totalBytes), supportsRanges = supportsRanges)
     }
 
     private class MutableChunk(
@@ -511,21 +511,28 @@ class DownloadEngine(
         var singleSupportsRanges = supportsRanges
 
         if (useMultiThread) {
-            val completedZeroCopy = runMultiThreadDirectDownload(
-                entity = entity,
-                targetFile = targetFile,
-                headers = headers,
-                totalBytes = totalBytes,
-                requestedThreads = requestedThreads,
-                pauseFlag = pauseFlag,
-                cancelFlag = cancelFlag
-            )
+            val completedZeroCopy = try {
+                runMultiThreadDirectDownload(
+                    entity = entity,
+                    targetFile = targetFile,
+                    headers = headers,
+                    totalBytes = totalBytes,
+                    requestedThreads = requestedThreads,
+                    pauseFlag = pauseFlag,
+                    cancelFlag = cancelFlag
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Server rejected parallel Range workers -> silently fall back to single-stream GET
+                false
+            }
             if (completedZeroCopy) {
                 downloadChunkDao?.deleteForDownload(entity.id)
                 finalizeDownload(entity, targetFile)
                 return@withContext
             }
-            // Server rejected Range with 200 OK mid-flight -> gracefully fall back to single stream
+            // Server rejected Range mid-flight -> gracefully fall back to single stream
             downloadChunkDao?.deleteForDownload(entity.id)
             singleSupportsRanges = false
         }
@@ -1000,39 +1007,49 @@ class DownloadEngine(
             speed = 0L
         )
 
-        MediaHttpClient.downloadClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful && resp.code != 206) {
-                error("Server returned HTTP ${resp.code}")
+        var activeDownloaded = downloaded
+        var resp = MediaHttpClient.downloadClient.newCall(reqBuilder.build()).execute()
+        if (resp.code == 416 && activeDownloaded > 0L) {
+            resp.close()
+            activeDownloaded = 0L
+            singlePart.delete()
+            val retryBuilder = Request.Builder().url(entity.sourceUrl)
+            MediaHttpClient.applyHeaders(retryBuilder, headers)
+            resp = MediaHttpClient.downloadClient.newCall(retryBuilder.build()).execute()
+        }
+        resp.use { r ->
+            if (!r.isSuccessful && r.code != 206) {
+                error("Server returned HTTP ${r.code}")
             }
-            if (resp.code == 200 && downloaded > 0L) {
-                downloaded = 0L
+            if (r.code == 200 && activeDownloaded > 0L) {
+                activeDownloaded = 0L
                 singlePart.delete()
             }
             if (totalBytes <= 0L) {
-                totalBytes = (resp.header("Content-Length")?.toLongOrNull() ?: 0L) + downloaded
+                totalBytes = (r.header("Content-Length")?.toLongOrNull() ?: 0L) + activeDownloaded
             }
-            val body = resp.body ?: error("Empty response body")
-            BufferedOutputStream(FileOutputStream(singlePart, downloaded > 0L), IO_BUFFER_SIZE).use { out ->
+            val body = r.body ?: error("Empty response body")
+            BufferedOutputStream(FileOutputStream(singlePart, activeDownloaded > 0L), IO_BUFFER_SIZE).use { out ->
                 val buf = ByteArray(IO_BUFFER_SIZE)
                 BufferedInputStream(body.byteStream(), IO_BUFFER_SIZE).use { input ->
                     while (!pauseFlag.get() && !cancelFlag.get()) {
                         val read = input.read(buf)
                         if (read == -1) break
                         out.write(buf, 0, read)
-                        downloaded += read
+                        activeDownloaded += read
                         val now = System.currentTimeMillis()
                         val elapsed = now - lastEmit.get()
                         if (elapsed >= PROGRESS_EMIT_INTERVAL_MS) {
-                            val inst = ((downloaded - lastBytes.get()).coerceAtLeast(0L) * 1000L) / elapsed
+                            val inst = ((activeDownloaded - lastBytes.get()).coerceAtLeast(0L) * 1000L) / elapsed
                             emaSpeed = if (emaSpeed == 0L) inst else (emaSpeed * 3L + inst) / 4L
                             lastEmit.set(now)
-                            lastBytes.set(downloaded)
-                            val p = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes).coerceIn(0f, 0.99f) else 0f
+                            lastBytes.set(activeDownloaded)
+                            val p = if (totalBytes > 0L) (activeDownloaded.toFloat() / totalBytes).coerceIn(0f, 0.99f) else 0f
                             downloadDao.updateProgress(
                                 id = entity.id,
                                 status = DownloadStatus.DOWNLOADING.name,
                                 progress = p,
-                                downloadedBytes = downloaded,
+                                downloadedBytes = activeDownloaded,
                                 totalBytes = totalBytes,
                                 speed = emaSpeed
                             )
@@ -1047,6 +1064,56 @@ class DownloadEngine(
         if (!singlePart.renameTo(targetFile)) {
             singlePart.copyTo(targetFile, overwrite = true)
             singlePart.delete()
+        }
+    }
+
+    /**
+     * Saves in-browser generated blob:/data: bytes directly into the hidden Private Vault.
+     */
+    fun saveBytesToVault(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        pageUrl: String,
+        sourceUrl: String
+    ) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val id = UUID.randomUUID().toString()
+                val ext = fileName.substringAfterLast('.', "").lowercase().ifBlank { "bin" }
+                val baseTitle = SmartUrlUtils.sanitizeFileName(
+                    fileName.substringBeforeLast('.', fileName),
+                    "Download"
+                )
+                val targetFile = vaultStorage.createTargetFile(id, baseTitle, ext)
+                FileOutputStream(targetFile).use { it.write(bytes) }
+                val cleanMime = mimeType.ifBlank { "application/octet-stream" }
+                val entity = DownloadEntity(
+                    id = id,
+                    title = baseTitle,
+                    fileName = targetFile.name,
+                    sourceUrl = sourceUrl,
+                    pageUrl = pageUrl,
+                    sourcePageUrl = pageUrl.takeIf { it.isNotBlank() },
+                    downloadUrl = sourceUrl,
+                    headersJson = "{}",
+                    mimeType = cleanMime,
+                    extension = ext,
+                    isHls = false,
+                    isDash = false,
+                    qualityLabel = "Direct",
+                    folderId = null,
+                    status = DownloadStatus.COMPLETED.name,
+                    progress = 1f,
+                    downloadedBytes = bytes.size.toLong(),
+                    totalBytes = bytes.size.toLong(),
+                    localPath = targetFile.absolutePath,
+                    createdAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis()
+                )
+                downloadDao.upsert(entity)
+                finalizeDownload(entity, targetFile)
+            }
         }
     }
 
