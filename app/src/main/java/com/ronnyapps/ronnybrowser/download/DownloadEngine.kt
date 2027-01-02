@@ -101,6 +101,20 @@ class DownloadEngine(
     @Volatile
     private var configuredThreadCount = 8
 
+    private val pendingEnqueueCount = AtomicInteger(0)
+
+    private val _pendingImmediate = MutableStateFlow<Map<String, DownloadEntity>>(emptyMap())
+    val pendingImmediate: StateFlow<Map<String, DownloadEntity>> = _pendingImmediate.asStateFlow()
+
+    private val _recentlyCompletedIds = MutableStateFlow<Set<String>>(emptySet())
+    val recentlyCompletedIds: StateFlow<Set<String>> = _recentlyCompletedIds.asStateFlow()
+
+    fun markNewBadgeSeen(id: String) {
+        _recentlyCompletedIds.update { if (id in it) it - id else it }
+    }
+
+    fun hasPendingEnqueues(): Boolean = pendingEnqueueCount.get() > 0 || _pendingImmediate.value.isNotEmpty()
+
     private val _aggregateProgress = MutableStateFlow(AggregateDownloadProgress())
     val aggregateProgress: StateFlow<AggregateDownloadProgress> = _aggregateProgress.asStateFlow()
 
@@ -144,7 +158,7 @@ class DownloadEngine(
             // Mark orphaned downloading tasks from abrupt app kill as paused so users can resume
             val orphaned = downloadDao.getInProgress()
             orphaned.forEach { entity ->
-                if (!activeJobs.containsKey(entity.id)) {
+                if (!activeJobs.containsKey(entity.id) && !_pendingImmediate.value.containsKey(entity.id)) {
                     downloadDao.updateProgress(
                         id = entity.id,
                         status = DownloadStatus.PAUSED.name,
@@ -158,18 +172,27 @@ class DownloadEngine(
         }
         scope.launch {
             allDownloads.collect { list ->
+                // Prune any frame-1 pending items that Room has now emitted
+                if (_pendingImmediate.value.isNotEmpty() && list.isNotEmpty()) {
+                    val roomIds = list.map { it.id }.toSet()
+                    _pendingImmediate.update { map ->
+                        map.filterKeys { it !in roomIds }
+                    }
+                }
                 val active = list.filter {
                     it.downloadStatus == DownloadStatus.DOWNLOADING ||
                         it.downloadStatus == DownloadStatus.MERGING ||
                         it.downloadStatus == DownloadStatus.QUEUED
                 }
-                if (active.isEmpty()) {
+                if (active.isEmpty() && _pendingImmediate.value.isEmpty()) {
                     _aggregateProgress.value = AggregateDownloadProgress()
                 } else {
-                    val avg = active.map { it.progress.coerceIn(0f, 1f) }.average().toFloat()
-                    val spd = active.sumOf { it.speedBytesPerSec }
+                    val pendingList = _pendingImmediate.value.values.filter { p -> active.none { it.id == p.id } }
+                    val combinedActive = active + pendingList
+                    val avg = combinedActive.map { it.progress.coerceIn(0f, 1f) }.average().toFloat()
+                    val spd = combinedActive.sumOf { it.speedBytesPerSec }
                     _aggregateProgress.value = AggregateDownloadProgress(
-                        activeCount = active.size,
+                        activeCount = combinedActive.size,
                         averageProgress = avg,
                         totalSpeedBytesPerSec = spd
                     )
@@ -199,8 +222,9 @@ class DownloadEngine(
         initialTagIds: Set<Long> = emptySet()
     ): String {
         val id = UUID.randomUUID().toString()
-        val isHls = media.kind == MediaKind.HLS || overrideUrl.lowercase().contains(".m3u8")
-        val isDash = media.kind == MediaKind.DASH || overrideUrl.lowercase().contains(".mpd")
+        val cleanUrl = overrideUrl.trim()
+        val isHls = media.kind == MediaKind.HLS || cleanUrl.lowercase().contains(".m3u8")
+        val isDash = media.kind == MediaKind.DASH || cleanUrl.lowercase().contains(".mpd")
         val ext = when {
             isHls -> "ts"
             media.isAudio -> media.extension.ifBlank { "mp3" }
@@ -213,14 +237,20 @@ class DownloadEngine(
         val capturedPage = media.pageUrl.ifBlank {
             headersMap["Referer"] ?: headersMap["referer"] ?: ""
         }
+        val initialStatus = if (activeJobs.count { it.value.isActive } < maxConcurrent) {
+            DownloadStatus.DOWNLOADING.name
+        } else {
+            DownloadStatus.QUEUED.name
+        }
+        val now = System.currentTimeMillis()
         val entity = DownloadEntity(
             id = id,
             title = cleanTitle,
             fileName = fileName,
-            sourceUrl = overrideUrl,
+            sourceUrl = cleanUrl,
             pageUrl = capturedPage,
             sourcePageUrl = capturedPage.ifBlank { null },
-            downloadUrl = overrideUrl,
+            downloadUrl = cleanUrl,
             headersJson = media.headersToJson(),
             mimeType = if (isHls) "video/mp2t" else media.mimeType,
             extension = ext,
@@ -228,18 +258,43 @@ class DownloadEngine(
             isDash = isDash,
             qualityLabel = qualityLabel,
             folderId = folderId,
-            status = DownloadStatus.QUEUED.name,
+            status = initialStatus,
             totalBytes = estimatedSizeBytes.coerceAtLeast(0L),
-            durationMs = durationMs
+            durationMs = durationMs,
+            createdAt = now,
+            updatedAt = now
         )
 
+        // Frame-1 visibility before Room emits asynchronously
+        pendingEnqueueCount.incrementAndGet()
+        _pendingImmediate.update { it + (id to entity) }
+        _aggregateProgress.update { prev ->
+            prev.copy(activeCount = prev.activeCount + 1)
+        }
+
         scope.launch {
-            downloadDao.upsert(entity)
-            if (initialTagIds.isNotEmpty()) {
-                tagDao?.applyBulkTagChanges(listOf(id), initialTagIds, emptySet())
+            try {
+                // Always persist into Room DB BEFORE dispatching to DownloadForegroundService
+                downloadDao.upsert(entity)
+                if (initialTagIds.isNotEmpty()) {
+                    tagDao?.applyBulkTagChanges(listOf(id), initialTagIds, emptySet())
+                }
+                startDownloadService()
+                scheduleNext()
+            } catch (e: Exception) {
+                android.util.Log.e("RonnyDownload", "Failed to enqueue download id=$id url=$cleanUrl", e)
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "Could not start download"
+                val failed = entity.copy(status = DownloadStatus.FAILED.name, errorMessage = reason, speedBytesPerSec = 0L)
+                _pendingImmediate.update { it - id }
+                runCatching { downloadDao.upsert(failed) }
+                com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+                    message = "Download failed: $reason",
+                    icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Close,
+                    tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.ERROR
+                )
+            } finally {
+                pendingEnqueueCount.decrementAndGet()
             }
-            startDownloadService()
-            scheduleNext()
         }
         return id
     }
@@ -270,19 +325,31 @@ class DownloadEngine(
     fun resume(id: String) {
         pauseFlags[id]?.set(false)
         cancelFlags[id]?.set(false)
+        pendingEnqueueCount.incrementAndGet()
         scope.launch {
-            val current = downloadDao.getById(id) ?: return@launch
-            downloadDao.updateProgress(
-                id = id,
-                status = DownloadStatus.QUEUED.name,
-                progress = current.progress,
-                downloadedBytes = current.downloadedBytes,
-                totalBytes = current.totalBytes,
-                speed = 0L,
-                error = null
-            )
-            startDownloadService()
-            scheduleNext()
+            try {
+                val current = downloadDao.getById(id) ?: return@launch
+                val nextStatus = if (activeJobs.count { it.value.isActive } < maxConcurrent) {
+                    DownloadStatus.DOWNLOADING.name
+                } else {
+                    DownloadStatus.QUEUED.name
+                }
+                downloadDao.updateProgress(
+                    id = id,
+                    status = nextStatus,
+                    progress = current.progress,
+                    downloadedBytes = current.downloadedBytes,
+                    totalBytes = current.totalBytes,
+                    speed = 0L,
+                    error = null
+                )
+                startDownloadService()
+                scheduleNext()
+            } catch (e: Exception) {
+                android.util.Log.e("RonnyDownload", "Resume/Retry failed id=$id", e)
+            } finally {
+                pendingEnqueueCount.decrementAndGet()
+            }
         }
     }
 
@@ -290,6 +357,8 @@ class DownloadEngine(
         cancelFlags[id]?.set(true)
         activeJobs[id]?.cancel()
         setActiveThreads(id, 0)
+        _pendingImmediate.update { it - id }
+        _recentlyCompletedIds.update { it - id }
         scope.launch {
             val current = downloadDao.getById(id)
             if (current != null) {
@@ -306,6 +375,8 @@ class DownloadEngine(
     }
 
     fun deleteVaultItems(ids: List<String>) {
+        _pendingImmediate.update { map -> map.filterKeys { it !in ids } }
+        _recentlyCompletedIds.update { it - ids.toSet() }
         scope.launch {
             ids.forEach { id ->
                 val item = downloadDao.getById(id)
@@ -324,11 +395,14 @@ class DownloadEngine(
     fun hasActiveJobs(): Boolean = activeJobs.isNotEmpty()
 
     private fun startDownloadService() {
-        runCatching {
+        try {
             val intent = Intent(context, DownloadForegroundService::class.java).apply {
                 action = DownloadForegroundService.ACTION_START_QUEUE
             }
             ContextCompat.startForegroundService(context, intent)
+        } catch (e: Exception) {
+            // Log explicitly; DownloadEngine's own IO scope still executes the download immediately
+            android.util.Log.e("RonnyDownload", "startForegroundService failed; continuing in-process", e)
         }
     }
 
@@ -338,10 +412,15 @@ class DownloadEngine(
         if (slots == 0) return
 
         val all = downloadDao.getInProgress()
-        val queued = all.filter { it.downloadStatus == DownloadStatus.QUEUED && !activeJobs.containsKey(it.id) }
+        val ready = all
+            .filter {
+                (it.downloadStatus == DownloadStatus.QUEUED || it.downloadStatus == DownloadStatus.DOWNLOADING) &&
+                    !activeJobs.containsKey(it.id)
+            }
+            .sortedBy { it.createdAt }
             .take(slots)
 
-        queued.forEach { entity ->
+        ready.forEach { entity ->
             launchDownloadJob(entity)
         }
     }
@@ -357,6 +436,10 @@ class DownloadEngine(
             try {
                 if (entity.isDash) {
                     throw IllegalStateException("DASH offline muxing is not supported for this manifest. Play directly in Ronny Player.")
+                }
+                val u = entity.sourceUrl.trim()
+                if (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)) {
+                    throw IllegalArgumentException("Unsupported download URL scheme: ${u.take(48)}")
                 }
                 if (entity.isHls) {
                     runHlsDownload(entity, pauseFlag, cancelFlag)
@@ -381,8 +464,11 @@ class DownloadEngine(
                     }
                 }
             } catch (e: Exception) {
+                android.util.Log.e("RonnyDownload", "Download failed id=${entity.id} url=${entity.sourceUrl}", e)
                 if (!pauseFlag.get() && !cancelFlag.get()) {
                     val cur = downloadDao.getById(entity.id)
+                    val reason = e.message?.takeIf { it.isNotBlank() }
+                        ?: "${e::class.simpleName ?: "Error"}: Download failed"
                     downloadDao.updateProgress(
                         id = entity.id,
                         status = DownloadStatus.FAILED.name,
@@ -390,7 +476,7 @@ class DownloadEngine(
                         downloadedBytes = cur?.downloadedBytes ?: 0L,
                         totalBytes = cur?.totalBytes ?: 0L,
                         speed = 0L,
-                        error = e.message ?: "Download failed"
+                        error = reason
                     )
                 }
             } finally {
@@ -1019,7 +1105,7 @@ class DownloadEngine(
         }
         resp.use { r ->
             if (!r.isSuccessful && r.code != 206) {
-                error("Server returned HTTP ${r.code}")
+                error("HTTP ${r.code} ${r.message}".trim())
             }
             if (r.code == 200 && activeDownloaded > 0L) {
                 activeDownloaded = 0L
@@ -1077,17 +1163,18 @@ class DownloadEngine(
         pageUrl: String,
         sourceUrl: String
     ) {
+        val id = UUID.randomUUID().toString()
+        val ext = fileName.substringAfterLast('.', "").lowercase().ifBlank { "bin" }
+        val baseTitle = SmartUrlUtils.sanitizeFileName(
+            fileName.substringBeforeLast('.', fileName),
+            "Download"
+        )
+        val cleanMime = mimeType.ifBlank { "application/octet-stream" }
+        val now = System.currentTimeMillis()
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                val id = UUID.randomUUID().toString()
-                val ext = fileName.substringAfterLast('.', "").lowercase().ifBlank { "bin" }
-                val baseTitle = SmartUrlUtils.sanitizeFileName(
-                    fileName.substringBeforeLast('.', fileName),
-                    "Download"
-                )
+            try {
                 val targetFile = vaultStorage.createTargetFile(id, baseTitle, ext)
                 FileOutputStream(targetFile).use { it.write(bytes) }
-                val cleanMime = mimeType.ifBlank { "application/octet-stream" }
                 val entity = DownloadEntity(
                     id = id,
                     title = baseTitle,
@@ -1108,11 +1195,38 @@ class DownloadEngine(
                     downloadedBytes = bytes.size.toLong(),
                     totalBytes = bytes.size.toLong(),
                     localPath = targetFile.absolutePath,
-                    createdAt = System.currentTimeMillis(),
-                    updatedAt = System.currentTimeMillis()
+                    createdAt = now,
+                    updatedAt = now
                 )
                 downloadDao.upsert(entity)
                 finalizeDownload(entity, targetFile)
+            } catch (e: Exception) {
+                android.util.Log.e("RonnyDownload", "Blob/data save failed for $fileName", e)
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "Could not save file"
+                runCatching {
+                    downloadDao.upsert(
+                        DownloadEntity(
+                            id = id,
+                            title = baseTitle,
+                            fileName = "$baseTitle.$ext",
+                            sourceUrl = sourceUrl,
+                            pageUrl = pageUrl,
+                            sourcePageUrl = pageUrl.takeIf { it.isNotBlank() },
+                            downloadUrl = sourceUrl,
+                            mimeType = cleanMime,
+                            extension = ext,
+                            status = DownloadStatus.FAILED.name,
+                            errorMessage = reason,
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    )
+                }
+                com.ronnyapps.ronnybrowser.ui.components.RonnyStatusPillController.show(
+                    message = "Save failed: $reason",
+                    icon = com.ronnyapps.ronnybrowser.ui.icons.RonnyIcons.Close,
+                    tone = com.ronnyapps.ronnybrowser.ui.components.StatusPillTone.ERROR
+                )
             }
         }
     }
@@ -1422,6 +1536,7 @@ class DownloadEngine(
             finalSize = finalSize,
             durationMs = finalDuration
         )
+        _recentlyCompletedIds.update { it + entity.id }
 
         // Launch link preservation asynchronously so the 8-thread download & playback finish instantly
         val srcPage = entity.effectiveSourcePageUrl

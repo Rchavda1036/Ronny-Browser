@@ -68,19 +68,26 @@ class DownloadForegroundService : Service() {
             discreet = false
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                initialNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, initialNotification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    initialNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, initialNotification)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("RonnyDownload", "startForeground failed", e)
+            releaseLocks()
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         acquireLocks()
 
-        // Immediately schedule any queued downloads persisted in Room DB
+        // Immediately schedule any queued or unassigned active downloads persisted in Room DB
         serviceScope.launch {
             app.downloadEngine.scheduleNext()
         }
@@ -99,15 +106,16 @@ class DownloadForegroundService : Service() {
                             it.downloadStatus == DownloadStatus.MERGING ||
                             it.downloadStatus == DownloadStatus.QUEUED
                     }
-                    if (active.isEmpty() && !app.downloadEngine.hasActiveJobs()) {
+                    if (active.isEmpty() && !app.downloadEngine.hasActiveJobs() && !app.downloadEngine.hasPendingEnqueues()) {
                         stopSelfCleanly()
+                        return@collect
+                    }
+                    if (active.isEmpty()) {
                         return@collect
                     }
 
                     val primary = active.firstOrNull()
-                    val avgProgress = if (active.isNotEmpty()) {
-                        (active.map { it.progress }.average() * 100.0).toInt().coerceIn(0, 100)
-                    } else 0
+                    val avgProgress = (active.map { it.progress }.average() * 100.0).toInt().coerceIn(0, 100)
                     val totalSpeed = active.sumOf { it.speedBytesPerSec }
                     val totalThreads = active.sumOf { threadsById[it.id] ?: 0 }
 
@@ -131,17 +139,21 @@ class DownloadForegroundService : Service() {
                         "$phase$speedLabel$threadLabel"
                     }
 
-                    notificationManager.notify(
-                        NOTIFICATION_ID,
-                        buildNotification(
-                            title = title,
-                            text = text,
-                            progress = avgProgress,
-                            indeterminate = primary?.downloadStatus == DownloadStatus.MERGING ||
-                                (avgProgress == 0 && totalSpeed == 0L),
-                            discreet = discreet
+                    runCatching {
+                        notificationManager.notify(
+                            NOTIFICATION_ID,
+                            buildNotification(
+                                title = title,
+                                text = text,
+                                progress = avgProgress,
+                                indeterminate = primary?.downloadStatus == DownloadStatus.MERGING ||
+                                    (avgProgress == 0 && totalSpeed == 0L),
+                                discreet = discreet
+                            )
                         )
-                    )
+                    }.onFailure { err ->
+                        android.util.Log.w("RonnyDownload", "Notification update failed: ${err.message}")
+                    }
                 }
             }
         }

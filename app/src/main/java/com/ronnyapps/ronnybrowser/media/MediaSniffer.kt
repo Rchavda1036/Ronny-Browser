@@ -46,7 +46,11 @@ object MediaHttpClient {
             if (key.isNotBlank() && value.isNotBlank() && !key.equals("Host", ignoreCase = true) &&
                 !key.equals("Content-Length", ignoreCase = true)
             ) {
-                builder.header(key, value)
+                val safeKey = key.trim()
+                val safeVal = value.replace("\r", " ").replace("\n", " ").trim()
+                if (safeKey.isNotEmpty() && safeVal.isNotEmpty()) {
+                    runCatching { builder.header(safeKey, safeVal) }
+                }
             }
         }
     }

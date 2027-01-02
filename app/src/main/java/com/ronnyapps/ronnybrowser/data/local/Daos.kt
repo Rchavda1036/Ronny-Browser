@@ -237,6 +237,10 @@ interface TagDao {
     suspend fun deleteTag(tag: TagEntity)
 
     @androidx.room.Transaction
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    fun observeAllWithTags(): Flow<List<DownloadWithTags>>
+
+    @androidx.room.Transaction
     @Query("SELECT * FROM downloads WHERE status = 'COMPLETED' ORDER BY createdAt DESC")
     fun observeCompletedWithTags(): Flow<List<DownloadWithTags>>
 
